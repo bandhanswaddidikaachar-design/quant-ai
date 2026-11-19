@@ -1,0 +1,9 @@
+THIRD-PARTY SOFTWARE NOTICES AND INFORMATION — quant-ai
+================================================================
+This repository adheres strictly to QuantOS Permissive License Policy.
+All upstream open-source copyrights and licenses are preserved below:
+
+- NousResearch/hermes-agent (MIT) [integration: soft-fork]
+- openclaw/openclaw (MIT) [integration: soft-fork]
+- livekit/livekit (Apache-2.0) [integration: sidecar]
+- tauri-apps/tauri (MIT OR Apache-2.0) [integration: pinned-crate]

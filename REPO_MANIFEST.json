@@ -1,0 +1,40 @@
+{
+  "schemaVersion": "1.0.0",
+  "name": "quant-ai",
+  "wave": "W1",
+  "role": "Quanty — Omnipresent Personal AI OS (Hermes Self-Growing Skills + OpenClaw Always-On Daemon + LiveKit Voice Orb + Tauri v2 Desktop Agent)",
+  "domains": [
+    "ai.quantrinity.in"
+  ],
+  "ports": {
+    "web": 3005,
+    "api": 4240
+  },
+  "databases": [
+    "quant_ai"
+  ],
+  "natsPrefix": "quant.ai",
+  "mcpEndpoint": "/mcp",
+  "upstreams": [
+    {
+      "repo": "NousResearch/hermes-agent",
+      "license": "MIT",
+      "pattern": "soft-fork"
+    },
+    {
+      "repo": "openclaw/openclaw",
+      "license": "MIT",
+      "pattern": "soft-fork"
+    },
+    {
+      "repo": "livekit/livekit",
+      "license": "Apache-2.0",
+      "pattern": "sidecar"
+    },
+    {
+      "repo": "tauri-apps/tauri",
+      "license": "MIT OR Apache-2.0",
+      "pattern": "pinned-crate"
+    }
+  ]
+}
