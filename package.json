@@ -1,0 +1,22 @@
+{
+  "name": "@quant/quant-ai",
+  "version": "3.0.0",
+  "private": true,
+  "license": "MIT",
+  "description": "QuantOS v3.0 QuantAI (Quanty Personal AI OS) — Hermes Tenant-Isolated Memory & Self-Growing Skills, OpenClaw Always-On Daemon & Anti-Fatigue Router, and Fail-Closed Cross-App MCP Orchestrator",
+  "type": "module",
+  "main": "dist/src/index.js",
+  "types": "dist/src/index.d.ts",
+  "scripts": {
+    "dev": "tsc && node dist/src/server.js",
+    "build": "tsc",
+    "start": "node dist/src/server.js",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.8.2",
+    "vitest": "^3.1.1"
+  }
+}
