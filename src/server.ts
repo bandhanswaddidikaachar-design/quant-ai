@@ -29,6 +29,7 @@ import {
   type NotificationTier,
   type OpenClawDaemonOptions,
 } from './openclaw-daemon.js';
+import { renderQuantAiHtml } from './quant-ai-ui.js';
 
 export interface McpToolDescriptor {
   readonly name: string;
@@ -272,6 +273,21 @@ export function createQuantAiServer(options: QuantAiServerOptions = {}): QuantAi
       const method = req.method ?? 'GET';
       const parsedUrl = new URL(req.url ?? '/', 'http://localhost');
       const pathname = parsedUrl.pathname;
+
+      // ----------------------------------------------------------------------
+      // GET / — Standalone Quanty AI OS Luxury Obsidian Web UI
+      // ----------------------------------------------------------------------
+      if ((method === 'GET' || method === 'HEAD') && (pathname === '/' || pathname === '')) {
+        const html = renderQuantAiHtml();
+        res.writeHead(200, {
+          'content-type': 'text/html; charset=utf-8',
+          'cache-control': 'no-store',
+          'x-powered-by': 'QuantAI/3.0',
+        });
+        if (method === 'HEAD') res.end();
+        else { res.write(html); res.end(); }
+        return;
+      }
 
       // ----------------------------------------------------------------------
       // GET /health
