@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quanti preview</title>
+</head>
+<body>
+<script>
+(function () {
+  var done = false;
+  window.addEventListener('message', function (e) {
+    if (done || e.source !== window.parent) return;
+    var d = e.data;
+    if (!d || d.type !== 'quanti-preview' || typeof d.html !== 'string') return;
+    done = true;
+    document.open();
+    document.write(d.html);
+    document.close();
+  });
+})();
+</script>
+</body>
+</html>

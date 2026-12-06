@@ -1,0 +1,1391 @@
+/* Quanti AI web client. No framework, no inline scripts (strict CSP). */
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const MD = globalThis.QuantiMD;
+  const NS = 'http://www.w3.org/2000/svg';
+  const MAX_FILES = 8;
+  const MAX_FILE = 10 * 1024 * 1024;
+  const coarse = () => matchMedia('(pointer:coarse)').matches;
+
+  const S = {
+    user: null, settings: {}, models: [], model: null,
+    convs: [], convId: null, messages: [], loading: false,
+    busy: false, imgBusy: false, abort: null, seq: 0,
+    pending: [], editId: null, imageMode: false,
+    reason: lsGet('quanti.reason') === '1', search: '',
+    rec: null, recTimer: 0, audio: null, audioMsg: null,
+    pvHtml: '', pvCode: '', menuConv: null,
+  };
+
+  const E = {
+    splash: $('splash'), splashMsg: $('splashMsg'), splashRetry: $('splashRetry'),
+    login: $('login'), lgForm: $('lgForm'), lgId: $('lgId'), lgPw: $('lgPw'), lgErr: $('lgErr'), lgBtn: $('lgBtn'),
+    app: $('app'), sidebar: $('sidebar'), backdrop: $('backdrop'), convList: $('convList'), search: $('search'),
+    avatar: $('avatar'), userName: $('userName'), modelBtn: $('modelBtn'), modelName: $('modelName'), modelMenu: $('modelMenu'),
+    thread: $('thread'), empty: $('empty'), greet: $('greet'), messages: $('messages'), jump: $('jump'),
+    input: $('input'), sendBtn: $('sendBtn'), attachBtn: $('attachBtn'), fileInput: $('fileInput'), thinkBtn: $('thinkBtn'),
+    imageBtn: $('imageBtn'), micBtn: $('micBtn'), pending: $('pending'), editBanner: $('editBanner'), dropZone: $('dropZone'),
+    ctx: $('ctxMenu'), settings: $('settings'), preview: $('preview'), pvFrame: $('pvFrame'),
+    lightbox: $('lightbox'), lbImg: $('lbImg'), lbDl: $('lbDl'), toasts: $('toasts'),
+  };
+
+  // ---------- small helpers ----------
+  function lsGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
+  function lsSet(k, v) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* blocked */ } }
+  function el(tag, cls, text) {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  }
+  function icon(name, cls) {
+    const s = document.createElementNS(NS, 'svg');
+    s.setAttribute('class', 'ic' + (cls ? ' ' + cls : ''));
+    s.setAttribute('aria-hidden', 'true');
+    const u = document.createElementNS(NS, 'use');
+    u.setAttribute('href', '#i-' + name);
+    s.append(u);
+    return s;
+  }
+  function iconBtn(name, label, onClick) {
+    const b = el('button', 'icon-btn sm');
+    b.type = 'button';
+    b.title = label;
+    b.setAttribute('aria-label', label);
+    b.append(icon(name));
+    b.addEventListener('click', onClick);
+    return b;
+  }
+  function toast(msg, err) {
+    const t = el('div', 'toast' + (err ? ' err' : ''), msg);
+    E.toasts.append(t);
+    setTimeout(() => t.remove(), err ? 5000 : 2600);
+  }
+  function fmtSize(n) {
+    if (!n && n !== 0) return '';
+    if (n < 1024) return n + ' B';
+    if (n < 1048576) return (n / 1024).toFixed(n < 10240 ? 1 : 0) + ' KB';
+    return (n / 1048576).toFixed(1) + ' MB';
+  }
+  function mediaUrl(key) { return '/media/' + String(key).split('/').map(encodeURIComponent).join('/'); }
+  function modelByKey(k) { return S.models.find((m) => m.key === k) || null; }
+  function modelLabel(k) { if (k === 'image') return 'Image'; const m = modelByKey(k); return m ? m.name : ''; }
+  function firstName() { const n = (S.user && (S.user.displayName || S.user.handle)) || ''; return n.split(/\s+/)[0] || ''; }
+  async function copyText(text, btn) {
+    let ok = false;
+    try { await navigator.clipboard.writeText(text); ok = true; } catch {
+      const ta = el('textarea');
+      ta.value = text;
+      document.body.append(ta);
+      ta.select();
+      try { ok = document.execCommand('copy'); } catch { ok = false; }
+      ta.remove();
+    }
+    if (!ok) { toast('Could not copy', true); return; }
+    if (btn) {
+      const old = [...btn.childNodes];
+      if (btn.classList.contains('code-btn')) { btn.textContent = 'Copied'; setTimeout(() => btn.replaceChildren(...old), 1200); }
+      else { btn.replaceChildren(icon('check')); setTimeout(() => btn.replaceChildren(...old), 1200); }
+    } else toast('Copied');
+  }
+  function download(name, text, type) {
+    const url = URL.createObjectURL(new Blob([text], { type: type || 'text/markdown;charset=utf-8' }));
+    const a = el('a');
+    a.href = url;
+    a.download = name;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  }
+
+  // ---------- API ----------
+  async function api(path, opts = {}) {
+    const method = opts.method || 'GET';
+    const headers = { ...(opts.headers || {}) };
+    if (method !== 'GET' && method !== 'HEAD') headers['x-quanti'] = '1';
+    let body = opts.body;
+    if (body !== undefined && !opts.raw) { headers['content-type'] = 'application/json'; body = JSON.stringify(body); }
+    return fetch(path, { method, headers, body, signal: opts.signal, credentials: 'same-origin', cache: 'no-store' });
+  }
+  async function errorFrom(res) {
+    let data = null;
+    try { data = await res.json(); } catch { /* not json */ }
+    const e = new Error((data && data.error && data.error.message) || `Request failed (${res.status})`);
+    e.status = res.status;
+    e.code = data && data.error && data.error.code;
+    return e;
+  }
+  async function apiJson(path, opts = {}) {
+    let res;
+    try { res = await api(path, opts); } catch (e) {
+      if (e.name === 'AbortError') throw e;
+      const err = new Error(navigator.onLine ? 'Network error. Try again.' : 'You are offline.');
+      err.status = 0;
+      throw err;
+    }
+    if (!res.ok) {
+      const e = await errorFrom(res);
+      if (res.status === 401 && !opts.noAuthRedirect) showLogin();
+      throw e;
+    }
+    return res.json();
+  }
+
+  // ---------- theme ----------
+  function applyTheme(t) {
+    const root = document.documentElement;
+    if (t === 'light' || t === 'dark') root.setAttribute('data-theme', t); else root.removeAttribute('data-theme');
+    const dark = t === 'dark' || (t !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+    $('themeColor').setAttribute('content', dark ? '#0b0d12' : '#ffffff');
+  }
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme(lsGet('quanti.theme') || 'system'));
+  applyTheme(lsGet('quanti.theme') || 'system');
+
+  // ---------- boot & auth ----------
+  async function boot() {
+    E.splashMsg.textContent = '';
+    E.splashRetry.hidden = true;
+    try {
+      const [mr, me] = await Promise.all([apiJson('/api/models'), api('/api/me')]);
+      S.models = mr.models || [];
+      if (me.status === 401) { showLogin(); return; }
+      if (!me.ok) throw await errorFrom(me);
+      onSignedIn(await me.json());
+    } catch (e) {
+      E.splashMsg.textContent = 'Quanti could not load. ' + (navigator.onLine ? 'Please try again.' : 'You are offline.');
+      E.splashRetry.hidden = false;
+    }
+  }
+  E.splashRetry.addEventListener('click', boot);
+
+  function showLogin() {
+    stop();
+    S.user = null;
+    E.splash.hidden = true;
+    E.app.hidden = true;
+    E.login.hidden = false;
+    E.lgErr.hidden = true;
+    E.lgBtn.disabled = false;
+    E.lgBtn.textContent = 'Sign in';
+    setTimeout(() => (E.lgId.value ? E.lgPw : E.lgId).focus(), 50);
+  }
+
+  E.lgForm.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const identifier = E.lgId.value.trim();
+    const password = E.lgPw.value;
+    if (!identifier || !password) { E.lgErr.textContent = 'Enter your QuantMail ID and password.'; E.lgErr.hidden = false; return; }
+    E.lgErr.hidden = true;
+    E.lgBtn.disabled = true;
+    E.lgBtn.textContent = 'Signing in…';
+    try {
+      if (!S.models.length) S.models = (await apiJson('/api/models')).models || [];
+      const data = await apiJson('/api/auth/login', { method: 'POST', body: { identifier, password }, noAuthRedirect: true });
+      E.lgPw.value = '';
+      onSignedIn(data);
+    } catch (e) {
+      E.lgErr.textContent = e.message;
+      E.lgErr.hidden = false;
+      E.lgBtn.disabled = false;
+      E.lgBtn.textContent = 'Sign in';
+    }
+  });
+
+  function onSignedIn(data) {
+    S.user = data.user;
+    S.settings = data.settings || {};
+    S.model = modelByKey(S.settings.defaultModel) || S.model || S.models[0] || null;
+    E.splash.hidden = true;
+    E.login.hidden = true;
+    E.app.hidden = false;
+    const name = S.user.displayName || S.user.handle || 'You';
+    E.userName.textContent = name;
+    E.avatar.textContent = name.slice(0, 1);
+    renderModelMenu();
+    updateComposer();
+    loadConvs();
+    route();
+  }
+
+  // ---------- routing ----------
+  function route() {
+    const m = location.pathname.match(/^\/c\/([A-Za-z0-9_]{1,40})$/);
+    if (m) openConv(m[1], false); else newChat(false);
+  }
+  window.addEventListener('popstate', () => { if (S.user) route(); });
+
+  function setTitle() {
+    const c = S.convs.find((x) => x.id === S.convId);
+    document.title = c && c.title && c.title !== 'New chat' ? c.title + ' · Quanti' : 'Quanti AI';
+  }
+
+  function newChat(push = true) {
+    stop();
+    S.seq++;
+    S.convId = null;
+    S.messages = [];
+    S.loading = false;
+    cancelEdit();
+    if (push && location.pathname !== '/') history.pushState(null, '', '/');
+    renderMessages();
+    renderConvs();
+    setTitle();
+    closeSidebar();
+    if (!coarse()) E.input.focus();
+  }
+
+  async function openConv(id, push = true) {
+    stop();
+    const seq = ++S.seq;
+    S.convId = id;
+    S.messages = [];
+    S.loading = true;
+    cancelEdit();
+    if (push) history.pushState(null, '', '/c/' + id);
+    renderMessages();
+    renderConvs();
+    closeSidebar();
+    try {
+      const data = await apiJson('/api/conversations/' + encodeURIComponent(id));
+      if (seq !== S.seq) return;
+      S.loading = false;
+      S.messages = (data.messages || []).map(normalize);
+      const cm = data.conversation && modelByKey(data.conversation.model);
+      if (cm) { S.model = cm; renderModelMenu(); updateComposer(); }
+      if (data.conversation) upsertConv(data.conversation, false);
+      renderMessages();
+      scrollBottom();
+      setTitle();
+    } catch (e) {
+      if (seq !== S.seq) return;
+      S.loading = false;
+      if (e.status === 401) return;
+      toast(e.status === 404 ? 'That chat was not found.' : e.message, true);
+      if (e.status === 404) { history.replaceState(null, '', '/'); newChat(false); } else renderMessages();
+    }
+  }
+
+  function normalize(m) {
+    return {
+      id: m.id || null, role: m.role, content: m.content || '', reasoning: m.reasoning || '',
+      model: m.model || '', attachments: Array.isArray(m.attachments) ? m.attachments : [], created_at: m.created_at,
+    };
+  }
+
+  // ---------- sidebar ----------
+  async function loadConvs() {
+    const q = S.search;
+    try {
+      const data = await apiJson('/api/conversations' + (q ? '?q=' + encodeURIComponent(q) : ''));
+      if (q !== S.search) return;
+      S.convs = data.conversations || [];
+      renderConvs();
+      setTitle();
+    } catch (e) {
+      if (e.status !== 401) toast(e.message, true);
+    }
+  }
+  let searchTimer = 0;
+  E.search.addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => { S.search = E.search.value.trim(); loadConvs(); }, 250);
+  });
+
+  function upsertConv(c, bump) {
+    let x = S.convs.find((v) => v.id === c.id);
+    if (x) Object.assign(x, c);
+    else { x = { title: 'New chat', pinned: 0, updated_at: Date.now(), ...c }; S.convs.unshift(x); }
+    if (bump) {
+      x.updated_at = Date.now();
+      S.convs.sort((a, b) => (b.pinned - a.pinned) || (b.updated_at - a.updated_at));
+    }
+    renderConvs();
+  }
+
+  function groupOf(c) {
+    if (c.pinned) return 'Pinned';
+    const d0 = new Date(); d0.setHours(0, 0, 0, 0);
+    const t = c.updated_at || 0;
+    if (t >= d0.getTime()) return 'Today';
+    if (t >= d0.getTime() - 86400000) return 'Yesterday';
+    if (t >= d0.getTime() - 6 * 86400000) return 'Previous 7 days';
+    if (t >= d0.getTime() - 29 * 86400000) return 'Previous 30 days';
+    return 'Older';
+  }
+
+  function renderConvs() {
+    const list = E.convList;
+    list.textContent = '';
+    if (!S.convs.length) {
+      list.append(el('div', 'conv-empty', S.search ? 'No chats match your search.' : 'Your chats will appear here.'));
+      return;
+    }
+    let last = '';
+    for (const c of S.convs) {
+      const g = groupOf(c);
+      if (g !== last) { list.append(el('div', 'conv-group', g)); last = g; }
+      const row = el('div', 'conv' + (c.id === S.convId ? ' active' : ''));
+      row.dataset.id = c.id;
+      const a = el('a');
+      a.href = '/c/' + c.id;
+      if (c.pinned) a.append(icon('pin', 'pin-ic'));
+      a.append(el('span', '', c.title || 'New chat'));
+      a.addEventListener('click', (ev) => {
+        if (ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.button) return;
+        ev.preventDefault();
+        if (c.id !== S.convId || S.loading) openConv(c.id); else closeSidebar();
+      });
+      const more = el('button', 'more');
+      more.type = 'button';
+      more.setAttribute('aria-label', 'Chat options');
+      more.setAttribute('aria-haspopup', 'menu');
+      more.append(icon('more'));
+      more.addEventListener('click', (ev) => { ev.stopPropagation(); openConvMenu(c, more); });
+      row.append(a, more);
+      list.append(row);
+    }
+  }
+
+  function openConvMenu(c, anchor) {
+    closeMenus();
+    S.menuConv = c.id;
+    anchor.setAttribute('aria-expanded', 'true');
+    const m = E.ctx;
+    m.textContent = '';
+    const item = (ic, label, fn, cls) => {
+      const b = el('button', cls || '');
+      b.type = 'button';
+      b.setAttribute('role', 'menuitem');
+      b.append(icon(ic, 'sm'), el('span', '', label));
+      b.addEventListener('click', () => { closeMenus(); fn(); });
+      m.append(b);
+    };
+    item('edit', 'Rename', () => startRename(c));
+    item('pin', c.pinned ? 'Unpin' : 'Pin', () => patchConv(c, { pinned: !c.pinned }));
+    item('download', 'Export as Markdown', () => exportConv(c));
+    item('trash', 'Delete', () => deleteConv(c), 'danger');
+    m.hidden = false;
+    const r = anchor.getBoundingClientRect();
+    const w = m.offsetWidth, h = m.offsetHeight;
+    m.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px';
+    m.style.top = (r.bottom + h + 8 > innerHeight ? Math.max(8, r.top - h - 4) : r.bottom + 4) + 'px';
+    m.querySelector('button').focus();
+  }
+
+  function startRename(c) {
+    const row = E.convList.querySelector(`.conv[data-id="${c.id}"]`);
+    if (!row) return;
+    const a = row.querySelector('a');
+    const inp = el('input');
+    inp.value = c.title || '';
+    inp.maxLength = 120;
+    inp.setAttribute('aria-label', 'Chat title');
+    a.replaceWith(inp);
+    row.querySelector('.more').hidden = true;
+    inp.focus();
+    inp.select();
+    let done = false;
+    const finish = (save) => {
+      if (done) return;
+      done = true;
+      const t = inp.value.replace(/\s+/g, ' ').trim();
+      if (save && t && t !== c.title) patchConv(c, { title: t }); else renderConvs();
+    };
+    inp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
+    });
+    inp.addEventListener('blur', () => finish(true));
+  }
+
+  async function patchConv(c, patch) {
+    try {
+      const data = await apiJson('/api/conversations/' + c.id, { method: 'PATCH', body: patch });
+      upsertConv(data.conversation || { ...c, ...patch }, false);
+      if (patch.pinned !== undefined) S.convs.sort((a, b) => (b.pinned - a.pinned) || (b.updated_at - a.updated_at));
+      renderConvs();
+      setTitle();
+    } catch (e) { toast(e.message, true); renderConvs(); }
+  }
+
+  async function deleteConv(c) {
+    if (!confirm(`Delete "${c.title || 'this chat'}"? This cannot be undone.`)) return;
+    try {
+      await apiJson('/api/conversations/' + c.id, { method: 'DELETE' });
+      S.convs = S.convs.filter((x) => x.id !== c.id);
+      renderConvs();
+      if (S.convId === c.id) newChat();
+      toast('Chat deleted');
+    } catch (e) { toast(e.message, true); }
+  }
+
+  async function exportConv(c) {
+    try {
+      const msgs = c.id === S.convId && !S.loading ? S.messages : (await apiJson('/api/conversations/' + c.id)).messages.map(normalize);
+      let md = `# ${c.title || 'Quanti chat'}\n\n`;
+      for (const m of msgs) {
+        md += m.role === 'user' ? '## You\n\n' : `## Quanti${m.model ? ' (' + modelLabel(m.model) + ')' : ''}\n\n`;
+        if (m.content) md += m.content + '\n\n';
+        for (const a of m.attachments || []) md += `- Attachment: ${a.name || 'file'}\n`;
+        if ((m.attachments || []).length) md += '\n';
+      }
+      const name = (c.title || 'quanti-chat').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-').slice(0, 60) || 'quanti-chat';
+      download(name + '.md', md);
+    } catch (e) { toast(e.message, true); }
+  }
+
+  function openSidebar() { E.app.classList.add('sb-open'); E.backdrop.hidden = false; }
+  function closeSidebar() { E.app.classList.remove('sb-open'); E.backdrop.hidden = true; }
+  $('sbOpen').addEventListener('click', openSidebar);
+  $('sbClose').addEventListener('click', closeSidebar);
+  E.backdrop.addEventListener('click', closeSidebar);
+  $('newChat').addEventListener('click', () => newChat());
+  $('newChatTop').addEventListener('click', () => newChat());
+  $('brand').addEventListener('click', (e) => { e.preventDefault(); newChat(); });
+
+  // ---------- model picker ----------
+  function renderModelMenu() {
+    E.modelName.textContent = S.imageMode ? 'Quanti Image' : (S.model ? S.model.name : 'Quanti');
+    const menu = E.modelMenu;
+    menu.textContent = '';
+    for (const m of S.models) {
+      const b = el('button', 'mm-item');
+      b.type = 'button';
+      b.setAttribute('role', 'option');
+      b.setAttribute('aria-selected', String(!S.imageMode && S.model && m.key === S.model.key));
+      const main = el('div', 'mm-main');
+      const name = el('div', 'mm-name', m.name);
+      if (m.vision) name.append(el('span', 'badge', 'Vision'));
+      if (m.reasoning === 'toggle') name.append(el('span', 'badge acc', 'Think toggle'));
+      else if (m.reasoning === 'always') name.append(el('span', 'badge acc', 'Reasoning'));
+      if (m.premium) name.append(el('span', 'badge', 'Limited'));
+      main.append(name, el('div', 'mm-desc', m.desc || ''), el('div', 'mm-engine', m.engine || ''));
+      b.append(main, icon('check', 'mm-check'));
+      b.addEventListener('click', () => {
+        S.model = m;
+        if (S.imageMode) setImageMode(false);
+        closeMenus();
+        renderModelMenu();
+        updateComposer();
+        E.input.focus();
+      });
+      menu.append(b);
+    }
+  }
+  E.modelBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const open = E.modelMenu.hidden;
+    closeMenus();
+    if (open) {
+      E.modelMenu.hidden = false;
+      E.modelBtn.setAttribute('aria-expanded', 'true');
+      const sel = E.modelMenu.querySelector('[aria-selected=true]') || E.modelMenu.querySelector('button');
+      if (sel) sel.focus();
+    }
+  });
+
+  function closeMenus() {
+    E.modelMenu.hidden = true;
+    E.modelBtn.setAttribute('aria-expanded', 'false');
+    E.ctx.hidden = true;
+    S.menuConv = null;
+    for (const b of E.convList.querySelectorAll('.more[aria-expanded=true]')) b.setAttribute('aria-expanded', 'false');
+  }
+  document.addEventListener('click', (e) => {
+    if (!E.modelMenu.hidden && !E.modelMenu.contains(e.target) && !E.modelBtn.contains(e.target)) closeMenus();
+    if (!E.ctx.hidden && !E.ctx.contains(e.target)) closeMenus();
+  });
+  E.convList.addEventListener('scroll', () => { if (!E.ctx.hidden) closeMenus(); }, { passive: true });
+
+  // ---------- composer state ----------
+  function setImageMode(on) {
+    S.imageMode = on;
+    E.imageBtn.setAttribute('aria-pressed', String(on));
+    renderModelMenu();
+    updateComposer();
+  }
+  function updateComposer() {
+    const m = S.model;
+    const canThink = !S.imageMode && m && m.reasoning === 'toggle';
+    E.thinkBtn.hidden = !canThink;
+    E.thinkBtn.setAttribute('aria-pressed', String(!!S.reason));
+    E.attachBtn.disabled = S.imageMode;
+    E.input.placeholder = S.imageMode ? 'Describe an image to create' : S.editId ? 'Edit your message' : 'Message ' + (m ? m.name : 'Quanti');
+    renderPending();
+    updateSend();
+  }
+  function updateSend() {
+    const b = E.sendBtn;
+    if (S.busy) {
+      const canStop = !!S.abort;
+      b.classList.add('stop');
+      b.disabled = !canStop;
+      b.setAttribute('aria-label', canStop ? 'Stop' : 'Working');
+      b.replaceChildren(icon(canStop ? 'stop' : 'send'));
+      return;
+    }
+    b.classList.remove('stop');
+    b.setAttribute('aria-label', 'Send');
+    b.replaceChildren(icon('send'));
+    const text = E.input.value.trim();
+    const uploading = S.pending.some((p) => p.uploading);
+    const ready = S.pending.some((p) => p.key);
+    b.disabled = uploading || (S.imageMode ? !text : !text && !ready);
+  }
+  function autosize() {
+    E.input.style.height = 'auto';
+    E.input.style.height = Math.min(E.input.scrollHeight, 240) + 'px';
+  }
+  E.input.addEventListener('input', () => { autosize(); updateSend(); });
+  E.input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229 && !coarse()) {
+      e.preventDefault();
+      if (!E.sendBtn.disabled && !S.busy) send();
+    }
+    if (e.key === 'Escape' && S.editId) { e.preventDefault(); cancelEdit(); }
+  });
+  E.sendBtn.addEventListener('click', () => { if (S.abort) stop(); else if (!S.busy) send(); });
+  E.thinkBtn.addEventListener('click', () => {
+    S.reason = !S.reason;
+    lsSet('quanti.reason', S.reason ? '1' : '0');
+    updateComposer();
+  });
+  E.imageBtn.addEventListener('click', () => { setImageMode(!S.imageMode); E.input.focus(); });
+  $('editCancel').addEventListener('click', cancelEdit);
+
+  function setBusy(on) {
+    S.busy = on;
+    updateSend();
+    refreshActions();
+  }
+
+  // ---------- attachments ----------
+  E.attachBtn.addEventListener('click', () => E.fileInput.click());
+  E.fileInput.addEventListener('change', () => { addFiles(E.fileInput.files); E.fileInput.value = ''; });
+  E.input.addEventListener('paste', (e) => {
+    const files = [...(e.clipboardData && e.clipboardData.files || [])];
+    if (files.length) { e.preventDefault(); addFiles(files); }
+  });
+  let dragDepth = 0;
+  const main = $('main');
+  const hasFiles = (e) => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+  main.addEventListener('dragenter', (e) => { if (!hasFiles(e)) return; e.preventDefault(); dragDepth++; E.dropZone.hidden = false; });
+  main.addEventListener('dragover', (e) => { if (hasFiles(e)) e.preventDefault(); });
+  main.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; E.dropZone.hidden = true; } });
+  main.addEventListener('drop', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    dragDepth = 0;
+    E.dropZone.hidden = true;
+    addFiles(e.dataTransfer.files);
+  });
+
+  function addFiles(list) {
+    if (S.imageMode) setImageMode(false);
+    for (const f of [...list]) {
+      if (S.pending.length >= MAX_FILES) { toast(`You can attach up to ${MAX_FILES} files.`, true); break; }
+      if (f.size > MAX_FILE) { toast(`${f.name} is larger than 10 MB.`, true); continue; }
+      if (!f.size) { toast(`${f.name} is empty.`, true); continue; }
+      const p = { id: Math.random().toString(36).slice(2), name: f.name || 'file', size: f.size, type: f.type || '', uploading: true };
+      if (/^image\/(png|jpeg|webp|gif)$/.test(p.type)) p.thumb = URL.createObjectURL(f);
+      S.pending.push(p);
+      uploadFile(p, f);
+    }
+    renderPending();
+    updateSend();
+  }
+
+  async function shrinkImage(f) {
+    if (!/^image\/(png|jpeg|webp)$/.test(f.type) || typeof createImageBitmap !== 'function') return f;
+    try {
+      const bmp = await createImageBitmap(f);
+      const max = 2048;
+      const scale = Math.min(1, max / Math.max(bmp.width, bmp.height));
+      if (scale === 1 && f.size < 1.5 * 1048576) { bmp.close && bmp.close(); return f; }
+      const c = document.createElement('canvas');
+      c.width = Math.round(bmp.width * scale);
+      c.height = Math.round(bmp.height * scale);
+      const g = c.getContext('2d');
+      g.fillStyle = '#fff';
+      g.fillRect(0, 0, c.width, c.height);
+      g.drawImage(bmp, 0, 0, c.width, c.height);
+      bmp.close && bmp.close();
+      const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.88));
+      return blob && blob.size < f.size ? blob : f;
+    } catch { return f; }
+  }
+
+  async function uploadFile(p, f) {
+    try {
+      const blob = await shrinkImage(f);
+      const type = blob.type || f.type || 'application/octet-stream';
+      const data = await apiJson('/api/upload', {
+        method: 'POST', raw: true, body: blob,
+        headers: { 'content-type': type, 'x-filename': encodeURIComponent(p.name) },
+      });
+      if (!S.pending.includes(p)) return;
+      Object.assign(p, { key: data.key, type: data.type, size: data.size, uploading: false });
+    } catch (e) {
+      if (!S.pending.includes(p)) return;
+      toast(`${p.name}: ${e.message}`, true);
+      removePending(p);
+      return;
+    }
+    renderPending();
+    updateSend();
+  }
+
+  function removePending(p) {
+    S.pending = S.pending.filter((x) => x !== p);
+    if (p.thumb && !p.keepThumb) URL.revokeObjectURL(p.thumb);
+    renderPending();
+    updateSend();
+  }
+
+  function renderPending() {
+    const box = E.pending;
+    box.textContent = '';
+    for (const p of S.pending) {
+      const d = el('div', 'pf' + (p.uploading ? ' up' : ''));
+      if (p.thumb || (p.key && /^image\//.test(p.type))) {
+        const img = el('img');
+        img.alt = '';
+        img.src = p.thumb || mediaUrl(p.key);
+        d.append(img);
+      } else {
+        const w = el('div', 'ic-wrap');
+        w.append(icon('file'));
+        d.append(w);
+      }
+      const meta = el('div', 'meta');
+      meta.append(el('span', 'n', p.name), el('span', 's', p.uploading ? 'Uploading…' : fmtSize(p.size)));
+      const rm = el('button', 'rm');
+      rm.type = 'button';
+      rm.setAttribute('aria-label', 'Remove ' + p.name);
+      rm.append(icon('x'));
+      rm.addEventListener('click', () => removePending(p));
+      d.append(meta, rm);
+      box.append(d);
+    }
+    const hasImg = S.pending.some((p) => /^image\//.test(p.type));
+    if (hasImg && S.model && !S.model.vision) box.append(el('div', 'note', 'Replies about images come from Quanti Fast, which can see images.'));
+    box.hidden = !box.childNodes.length;
+  }
+
+  // ---------- voice input ----------
+  E.micBtn.addEventListener('click', toggleMic);
+  async function toggleMic() {
+    if (S.rec) { if (S.rec.state === 'recording') S.rec.stop(); return; }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) {
+      toast('Voice input is not supported in this browser.', true);
+      return;
+    }
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch (e) {
+      toast(e && e.name === 'NotAllowedError' ? 'Microphone access was blocked. Allow it in your browser settings.' : 'No microphone was found.', true);
+      return;
+    }
+    const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'].find((t) => MediaRecorder.isTypeSupported(t)) || '';
+    let rec;
+    try { rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined); } catch {
+      stream.getTracks().forEach((t) => t.stop());
+      toast('Voice input is not supported in this browser.', true);
+      return;
+    }
+    const chunks = [];
+    rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+    rec.onstop = async () => {
+      stream.getTracks().forEach((t) => t.stop());
+      clearTimeout(S.recTimer);
+      S.rec = null;
+      E.micBtn.classList.remove('rec');
+      E.micBtn.setAttribute('aria-label', 'Voice input');
+      const blob = new Blob(chunks, { type: (rec.mimeType || mime || 'audio/webm').split(';')[0] });
+      if (blob.size < 1200) { toast('Recording was too short.'); return; }
+      E.micBtn.disabled = true;
+      try {
+        const r = await apiJson('/api/transcribe', { method: 'POST', raw: true, body: blob, headers: { 'content-type': blob.type || 'audio/webm' } });
+        if (r.text) {
+          const v = E.input.value;
+          E.input.value = v + (v && !/\s$/.test(v) ? ' ' : '') + r.text;
+          autosize();
+          updateSend();
+          E.input.focus();
+        } else toast('No speech was detected.');
+      } catch (e) { toast(e.message, true); } finally { E.micBtn.disabled = false; }
+    };
+    rec.start();
+    S.rec = rec;
+    E.micBtn.classList.add('rec');
+    E.micBtn.setAttribute('aria-label', 'Stop recording');
+    S.recTimer = setTimeout(() => { if (rec.state === 'recording') rec.stop(); }, 60000);
+  }
+
+  // ---------- read aloud ----------
+  function plainText(md) {
+    return String(md)
+      .replace(/```[\s\S]*?(```|$)/g, ' (code) ')
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+[.)])\s+/gm, '')
+      .replace(/[*_~|]+/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+  function stopAudio() {
+    if (S.audio) { S.audio.pause(); S.audio = null; }
+    if (window.speechSynthesis) speechSynthesis.cancel();
+    const m = S.audioMsg;
+    S.audioMsg = null;
+    if (m) refreshActions();
+  }
+  async function speak(m) {
+    if (S.audioMsg === m) { stopAudio(); return; }
+    stopAudio();
+    const text = plainText(m.content).slice(0, 1900);
+    if (!text) return;
+    S.audioMsg = m;
+    refreshActions();
+    try {
+      const res = await api('/api/tts', { method: 'POST', body: { text } });
+      if (!res.ok) throw await errorFrom(res);
+      const blob = await res.blob();
+      if (S.audioMsg !== m) return;
+      const url = URL.createObjectURL(blob);
+      const a = new Audio(url);
+      S.audio = a;
+      a.onended = a.onerror = () => { URL.revokeObjectURL(url); if (S.audio === a) { S.audio = null; S.audioMsg = null; refreshActions(); } };
+      await a.play();
+    } catch (e) {
+      if (S.audioMsg !== m) return;
+      if (window.speechSynthesis && window.SpeechSynthesisUtterance) {
+        const u = new SpeechSynthesisUtterance(text);
+        u.onend = u.onerror = () => { if (S.audioMsg === m) { S.audioMsg = null; refreshActions(); } };
+        speechSynthesis.speak(u);
+      } else {
+        S.audioMsg = null;
+        refreshActions();
+        toast(e.message || 'Read aloud is unavailable.', true);
+      }
+    }
+  }
+
+  // ---------- message rendering ----------
+  function nearBottom() {
+    const t = E.thread;
+    return t.scrollHeight - t.scrollTop - t.clientHeight < 140;
+  }
+  function scrollBottom() { E.thread.scrollTop = E.thread.scrollHeight; E.jump.hidden = true; }
+  E.thread.addEventListener('scroll', () => { E.jump.hidden = nearBottom() || !S.messages.length; }, { passive: true });
+  E.jump.addEventListener('click', () => { E.thread.scrollTo({ top: E.thread.scrollHeight, behavior: 'smooth' }); });
+
+  function greeting() {
+    const h = new Date().getHours();
+    const g = h >= 5 && h < 12 ? 'Good morning' : h >= 12 && h < 17 ? 'Good afternoon' : h >= 17 && h < 22 ? 'Good evening' : 'Hello';
+    const n = firstName();
+    return n ? `${g}, ${n}` : g;
+  }
+
+  function renderMessages() {
+    const box = E.messages;
+    box.textContent = '';
+    const empty = !S.messages.length && !S.loading;
+    E.empty.hidden = !empty;
+    if (empty) E.greet.textContent = greeting();
+    for (const m of S.messages) box.append(buildMsg(m));
+    refreshActions();
+    E.jump.hidden = true;
+  }
+
+  function buildAtts(m) {
+    if (!m.attachments || !m.attachments.length) return null;
+    const box = el('div', 'atts');
+    for (const a of m.attachments) {
+      const src = a.localUrl || (a.key ? mediaUrl(a.key) : '');
+      if (/^image\//.test(a.type || '')) {
+        const b = el('button', 'att-img');
+        b.type = 'button';
+        b.setAttribute('aria-label', 'Open image');
+        const img = el('img');
+        img.alt = a.name || 'image';
+        img.loading = 'lazy';
+        img.decoding = 'async';
+        img.src = src;
+        b.append(img);
+        b.addEventListener('click', () => openLightbox(a.key ? mediaUrl(a.key) : src, a.name || 'image.jpg'));
+        box.append(b);
+      } else {
+        const d = el(a.key ? 'a' : 'div', 'att-doc');
+        if (a.key) { d.href = mediaUrl(a.key); d.setAttribute('download', a.name || 'file'); }
+        const meta = el('div');
+        meta.append(el('span', 'n', a.name || 'file'), el('span', 's', fmtSize(a.size)));
+        d.append(icon('file'), meta);
+        box.append(d);
+      }
+    }
+    return box;
+  }
+
+  function buildMsg(m) {
+    const root = el('div', 'msg ' + (m.role === 'user' ? 'user' : 'asst'));
+    m._el = { root };
+    if (m.role === 'user') {
+      const atts = buildAtts(m);
+      if (atts) root.append(atts);
+      if (m.content) root.append(el('div', 'bubble', m.content));
+    } else {
+      const head = el('div', 'head');
+      const logo = el('img');
+      logo.src = '/icon.svg';
+      logo.alt = '';
+      const route = el('span', 'route');
+      head.append(logo, el('b', '', 'Quanti'), route);
+      root.append(head);
+      m._el.route = route;
+      if (m.imgLoading) {
+        root.append(el('div', 'img-loading', 'Creating image…'));
+      } else {
+        const atts = buildAtts(m);
+        if (atts) root.append(atts);
+      }
+      const md = el('div', 'md');
+      root.append(md);
+      m._el.md = md;
+    }
+    const acts = el('div', 'acts');
+    root.append(acts);
+    m._el.acts = acts;
+    if (m.role !== 'user') paintAsst(m, false);
+    return root;
+  }
+
+  function thinkLabel(m) {
+    if (m.thinkStart && m.thinkEnd) return `Thought for ${Math.max(1, Math.round((m.thinkEnd - m.thinkStart) / 1000))}s`;
+    return 'Thought process';
+  }
+
+  function paintAsst(m, stickCheck = true) {
+    const R = m._el;
+    if (!R || !R.md) return;
+    const stick = stickCheck && nearBottom();
+    R.route.textContent = m.routed && m.modelName ? 'Answered with ' + m.modelName : '';
+    if (m.reasoning) {
+      if (!R.think) {
+        const d = el('details', 'think');
+        const s = el('summary');
+        const b = el('div', 'think-body');
+        d.append(s, b);
+        d.addEventListener('toggle', () => { if (m._thinkAuto) { m._thinkAuto = false; return; } m.thinkUser = true; });
+        R.md.before(d);
+        R.think = d; R.thinkSum = s; R.thinkBody = b;
+      }
+      const live = !!m.streaming && !m.content;
+      R.think.classList.toggle('live', live);
+      R.thinkSum.textContent = live ? 'Thinking…' : thinkLabel(m);
+      if (R.think.open || live) R.thinkBody.textContent = m.reasoning;
+      if (!m.thinkUser && R.think.open !== live && m.streaming) { m._thinkAuto = true; R.think.open = live; }
+      if (R.think.open && !R.thinkBody.textContent) R.thinkBody.textContent = m.reasoning;
+      if (live) R.thinkBody.scrollTop = R.thinkBody.scrollHeight;
+    }
+    if (m.content) {
+      R.md.innerHTML = MD.render(m.content);
+    } else if (m.streaming && !m.reasoning) {
+      if (!R.md.querySelector('.dots')) { R.md.textContent = ''; const d = el('span', 'dots'); d.append(el('i'), el('i'), el('i')); R.md.append(d); }
+    } else if (!m.streaming && m.stopped && !m.reasoning) {
+      R.md.replaceChildren(el('p', 'stop-note', 'Response stopped.'));
+    } else {
+      R.md.textContent = '';
+    }
+    if (m.error) {
+      if (!R.err) { R.err = el('div', 'err-box'); R.md.after(R.err); }
+      R.err.textContent = '';
+      R.err.append(el('span', '', m.error));
+      if (S.convId && m.model !== 'image') {
+        const b = el('button', 'btn', 'Retry');
+        b.type = 'button';
+        b.addEventListener('click', () => { if (!S.busy) send({ regenerate: true }); });
+        R.err.append(b);
+      }
+    } else if (R.err) { R.err.remove(); R.err = null; }
+    if (stick) scrollBottom();
+  }
+
+  // Reopening the thinking block after streaming needs its text.
+  E.messages.addEventListener('toggle', (e) => {
+    const d = e.target;
+    if (!(d instanceof HTMLDetailsElement) || !d.open) return;
+    const m = S.messages.find((x) => x._el && x._el.think === d);
+    if (m && d.lastChild && !d.lastChild.textContent) d.lastChild.textContent = m.reasoning;
+  }, true);
+
+  let paintQueue = new Set();
+  let paintRaf = 0;
+  function schedulePaint(m) {
+    paintQueue.add(m);
+    if (paintRaf) return;
+    paintRaf = requestAnimationFrame(() => {
+      paintRaf = 0;
+      const q = paintQueue;
+      paintQueue = new Set();
+      for (const x of q) paintAsst(x);
+    });
+  }
+
+  function replaceNode(m) {
+    const old = m._el && m._el.root;
+    const n = buildMsg(m);
+    if (old && old.parentNode) old.replaceWith(n);
+  }
+
+  function refreshActions() {
+    const msgs = S.messages;
+    const last = msgs[msgs.length - 1];
+    for (const m of msgs) {
+      if (!m._el || !m._el.acts) continue;
+      m._el.root.classList.toggle('last', m === last);
+      const a = m._el.acts;
+      a.textContent = '';
+      if (m.streaming || m.imgLoading) continue;
+      if (m.role === 'user') {
+        if (m.content) a.append(iconBtn('copy', 'Copy', (e) => copyText(m.content, e.currentTarget)));
+        if (m.id && !S.busy && m.model !== 'image') a.append(iconBtn('edit', 'Edit', () => startEdit(m)));
+        if (m === last && m.id && !S.busy && S.convId && m.model !== 'image') a.append(iconBtn('refresh', 'Get a response', () => send({ regenerate: true })));
+      } else {
+        if (m.content) a.append(iconBtn('copy', 'Copy', (e) => copyText(m.content, e.currentTarget)));
+        if (m.content && m.model !== 'image') {
+          const sp = iconBtn(S.audioMsg === m ? 'stop' : 'volume', S.audioMsg === m ? 'Stop reading' : 'Read aloud', () => speak(m));
+          if (S.audioMsg === m) sp.classList.add('on');
+          a.append(sp);
+        }
+        if (m.model === 'image') {
+          const img = (m.attachments || []).find((x) => x.key);
+          if (img) a.append(iconBtn('download', 'Download image', () => { const l = el('a'); l.href = mediaUrl(img.key); l.download = img.name || 'quanti-image.jpg'; document.body.append(l); l.click(); l.remove(); }));
+        } else if (m === last && !S.busy && S.convId) {
+          a.append(iconBtn('refresh', 'Regenerate', () => send({ regenerate: true })));
+        }
+        const label = modelLabel(m.model);
+        if (label) a.append(el('span', 'label', label));
+      }
+    }
+  }
+
+  // Code block buttons and links inside rendered markdown.
+  E.messages.addEventListener('click', (e) => {
+    const btn = e.target.closest('.code-btn');
+    if (!btn) return;
+    const box = btn.closest('.code');
+    const code = box && box.querySelector('pre code');
+    if (!code) return;
+    if (btn.dataset.act === 'copy') copyText(code.textContent, btn);
+    if (btn.dataset.act === 'preview') openPreview(code.textContent);
+  });
+
+  // ---------- edit ----------
+  function startEdit(m) {
+    if (S.busy || !m.id) return;
+    if (S.imageMode) setImageMode(false);
+    S.editId = m.id;
+    E.input.value = m.content;
+    for (const p of S.pending) if (p.thumb && !p.keepThumb) URL.revokeObjectURL(p.thumb);
+    S.pending = (m.attachments || []).filter((a) => a.key && !a.generated).map((a) => ({
+      id: a.key, key: a.key, name: a.name || 'file', type: a.type || '', size: a.size, uploading: false,
+    }));
+    E.editBanner.hidden = false;
+    updateComposer();
+    autosize();
+    E.input.focus();
+    E.input.setSelectionRange(E.input.value.length, E.input.value.length);
+  }
+  function cancelEdit() {
+    if (!S.editId) return;
+    S.editId = null;
+    E.editBanner.hidden = true;
+    E.input.value = '';
+    S.pending = [];
+    autosize();
+    updateComposer();
+  }
+
+  // ---------- send ----------
+  async function send(opts = {}) {
+    if (S.busy || !S.model) return;
+    if (S.imageMode && !opts.regenerate) return sendImage();
+    const regenerate = opts.regenerate === true;
+    if (S.pending.some((p) => p.uploading)) { toast('Wait for uploads to finish.'); return; }
+    const text = regenerate ? '' : E.input.value;
+    const files = regenerate ? [] : S.pending.filter((p) => p.key);
+    if (!regenerate && !text.trim() && !files.length) return;
+    if (regenerate && !S.convId) return;
+    const editId = regenerate ? null : S.editId;
+
+    const saved = { text: E.input.value, pending: S.pending.slice(), editId: S.editId, messages: S.messages.slice() };
+    const body = {
+      model: S.model.key,
+      content: text,
+      attachments: files.map((f) => ({ key: f.key })),
+      reason: S.model.reasoning === 'toggle' && !!S.reason,
+    };
+    if (S.convId) body.conversationId = S.convId;
+    if (regenerate) body.regenerate = true;
+    if (editId) body.editMessageId = editId;
+
+    let userMsg = null;
+    if (regenerate) {
+      const last = S.messages[S.messages.length - 1];
+      if (last && last.role === 'assistant') S.messages.pop();
+    } else {
+      if (editId) {
+        const idx = S.messages.findIndex((x) => x.id === editId);
+        if (idx >= 0) S.messages = S.messages.slice(0, idx);
+      }
+      userMsg = {
+        id: null, role: 'user', content: text, model: S.model.key,
+        attachments: files.map((f) => ({ key: f.key, name: f.name, type: f.type, size: f.size, localUrl: f.thumb })),
+      };
+      for (const f of files) f.keepThumb = true;
+      S.messages.push(userMsg);
+    }
+    const asst = { id: null, role: 'assistant', content: '', reasoning: '', model: S.model.key, attachments: [], streaming: true };
+    S.messages.push(asst);
+
+    E.input.value = '';
+    S.pending = [];
+    S.editId = null;
+    E.editBanner.hidden = true;
+    autosize();
+    renderPending();
+    renderMessages();
+    scrollBottom();
+
+    const ctrl = new AbortController();
+    S.abort = ctrl;
+    const seq = S.seq;
+    let gotMeta = false;
+    setBusy(true);
+
+    const finish = () => {
+      if (asst._fin) return;
+      asst._fin = true;
+      asst.streaming = false;
+      if (asst.thinkStart && !asst.thinkEnd) asst.thinkEnd = Date.now();
+      if (!asst.content && !asst.reasoning && !asst.error && !asst.stopped) asst.error = 'No response was received. Try again.';
+      if (seq !== S.seq) return;
+      replaceNode(asst);
+      if (userMsg) replaceNode(userMsg);
+      if (S.convId) upsertConv({ id: S.convId }, true);
+      refreshActions();
+    };
+
+    const onEvent = (ev) => {
+      if (seq !== S.seq) return;
+      switch (ev.t) {
+        case 'meta':
+          gotMeta = true;
+          if (!S.convId) {
+            S.convId = ev.conversationId;
+            history.pushState(null, '', '/c/' + ev.conversationId);
+            upsertConv({ id: ev.conversationId, title: 'New chat', model: ev.model, pinned: 0 }, true);
+          }
+          if (userMsg && ev.userMessageId) userMsg.id = ev.userMessageId;
+          asst.model = ev.model;
+          asst.modelName = ev.modelName;
+          asst.routed = !!ev.routed;
+          schedulePaint(asst);
+          break;
+        case 'r':
+          if (!asst.thinkStart) asst.thinkStart = Date.now();
+          asst.reasoning += ev.v || '';
+          schedulePaint(asst);
+          break;
+        case 'c':
+          if (asst.thinkStart && !asst.thinkEnd) asst.thinkEnd = Date.now();
+          asst.content += ev.v || '';
+          schedulePaint(asst);
+          break;
+        case 'done':
+          asst.id = ev.messageId;
+          if (ev.stopped) asst.stopped = true;
+          finish();
+          break;
+        case 'err':
+          asst.error = ev.v || 'Something went wrong.';
+          if (asst._fin) { asst._fin = false; finish(); }
+          break;
+        case 'title': {
+          const c = S.convs.find((x) => x.id === ev.conversationId);
+          if (c) { c.title = ev.v; renderConvs(); setTitle(); }
+          break;
+        }
+        default:
+      }
+    };
+
+    try {
+      let res;
+      try { res = await api('/api/chat', { method: 'POST', body, signal: ctrl.signal }); } catch (e) {
+        if (e.name === 'AbortError') throw e;
+        const err = new Error(navigator.onLine ? 'Network error. Try again.' : 'You are offline.');
+        err.status = 0;
+        throw err;
+      }
+      const ct = res.headers.get('content-type') || '';
+      if (!res.ok || !ct.includes('text/event-stream')) {
+        const err = await errorFrom(res);
+        if (res.status === 401) showLogin();
+        throw err;
+      }
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = '';
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let i;
+        while ((i = buf.indexOf('\n\n')) >= 0) {
+          const chunk = buf.slice(0, i);
+          buf = buf.slice(i + 2);
+          for (const line of chunk.split('\n')) {
+            if (!line.startsWith('data:')) continue;
+            let ev;
+            try { ev = JSON.parse(line.slice(5).trim()); } catch { continue; }
+            onEvent(ev);
+          }
+        }
+      }
+      finish();
+    } catch (e) {
+      if (e.name === 'AbortError') {
+        asst.stopped = true;
+        finish();
+        if (seq === S.seq && S.convId) {
+          const id = S.convId;
+          setTimeout(() => { if (seq === S.seq && !S.busy && S.convId === id) openConv(id, false); }, 1500);
+        }
+      } else if (!gotMeta) {
+        if (seq === S.seq) {
+          if (regenerate || editId) {
+            S.messages = saved.messages;
+            if (editId) { S.editId = saved.editId; E.editBanner.hidden = false; }
+          } else {
+            S.messages = saved.messages;
+          }
+          if (!regenerate) {
+            E.input.value = saved.text;
+            S.pending = saved.pending;
+            for (const f of S.pending) f.keepThumb = false;
+          }
+          autosize();
+          renderMessages();
+          updateComposer();
+        }
+        if (e.status !== 401) toast(e.message, true);
+      } else {
+        asst.error = 'The connection was interrupted. Try again.';
+        finish();
+      }
+    } finally {
+      if (S.abort === ctrl) S.abort = null;
+      setBusy(false);
+    }
+  }
+
+  function stop() {
+    const c = S.abort;
+    if (!c) return;
+    S.abort = null;
+    c.abort();
+  }
+
+  async function sendImage() {
+    const prompt = E.input.value.trim();
+    if (!prompt || S.busy) return;
+    const seq = S.seq;
+    const um = { id: null, role: 'user', content: prompt, model: 'image', attachments: [] };
+    const am = { id: null, role: 'assistant', content: '', model: 'image', attachments: [], imgLoading: true };
+    S.messages.push(um, am);
+    E.input.value = '';
+    autosize();
+    renderMessages();
+    scrollBottom();
+    S.imgBusy = true;
+    setBusy(true);
+    try {
+      const body = { prompt };
+      if (S.convId) body.conversationId = S.convId;
+      const data = await apiJson('/api/image', { method: 'POST', body });
+      if (seq !== S.seq) { loadConvs(); return; }
+      const out = (data.messages || []).map(normalize);
+      S.messages = S.messages.filter((x) => x !== um && x !== am).concat(out);
+      if (!S.convId) {
+        S.convId = data.conversationId;
+        history.pushState(null, '', '/c/' + data.conversationId);
+      }
+      const existing = S.convs.find((x) => x.id === data.conversationId);
+      upsertConv(existing ? { id: data.conversationId } : { id: data.conversationId, title: data.title || prompt.slice(0, 60), model: 'image', pinned: 0 }, true);
+      renderMessages();
+      scrollBottom();
+      setTitle();
+    } catch (e) {
+      if (seq === S.seq) {
+        S.messages = S.messages.filter((x) => x !== um && x !== am);
+        E.input.value = prompt;
+        autosize();
+        renderMessages();
+      }
+      if (e.status !== 401) toast(e.message, true);
+    } finally {
+      S.imgBusy = false;
+      setBusy(false);
+    }
+  }
+
+  // ---------- empty-state suggestions ----------
+  for (const b of document.querySelectorAll('.sg')) {
+    b.addEventListener('click', () => {
+      if (S.busy) return;
+      setImageMode(b.dataset.mode === 'image');
+      E.input.value = b.dataset.prompt || '';
+      autosize();
+      updateSend();
+      send();
+    });
+  }
+
+  // ---------- preview ----------
+  function openPreview(code) {
+    S.pvCode = code;
+    const full = /<!doctype html|<html[\s>]/i.test(code);
+    S.pvHtml = full ? code
+      : '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+        '<style>html,body{margin:0;min-height:100%}body{min-height:100vh;display:flex;align-items:center;justify-content:center;font-family:system-ui,sans-serif}svg{max-width:100%;height:auto}</style>' +
+        '</head><body>' + code + '</body></html>';
+    E.preview.hidden = false;
+    E.app.classList.add('pv-open');
+    loadPreview();
+  }
+  function loadPreview() {
+    E.pvFrame.textContent = '';
+    const f = document.createElement('iframe');
+    f.setAttribute('sandbox', 'allow-scripts allow-modals allow-forms allow-popups');
+    f.title = 'Preview';
+    f.src = '/sandbox';
+    const html = S.pvHtml;
+    f.addEventListener('load', function once() {
+      f.removeEventListener('load', once);
+      f.contentWindow.postMessage({ type: 'quanti-preview', html }, '*');
+    });
+    E.pvFrame.append(f);
+  }
+  function closePreview() { E.preview.hidden = true; E.app.classList.remove('pv-open'); E.pvFrame.textContent = ''; }
+  $('pvReload').addEventListener('click', loadPreview);
+  $('pvCopy').addEventListener('click', (e) => copyText(S.pvCode, e.currentTarget));
+  $('pvClose').addEventListener('click', closePreview);
+
+  // ---------- lightbox ----------
+  function openLightbox(src, name) {
+    E.lbImg.src = src;
+    E.lbDl.href = src;
+    E.lbDl.setAttribute('download', name || 'image.jpg');
+    E.lightbox.hidden = false;
+  }
+  function closeLightbox() { E.lightbox.hidden = true; E.lbImg.removeAttribute('src'); }
+  $('lbClose').addEventListener('click', closeLightbox);
+  E.lightbox.addEventListener('click', (e) => { if (e.target === E.lightbox) closeLightbox(); });
+
+  // ---------- settings ----------
+  const st = { theme: $('stTheme'), model: $('stModel'), ins: $('stIns'), usage: $('stUsage') };
+  $('userBtn').addEventListener('click', openSettings);
+  $('stClose').addEventListener('click', () => E.settings.close());
+  E.settings.addEventListener('click', (e) => { if (e.target === E.settings) E.settings.close(); });
+  function openSettings() {
+    closeSidebar();
+    const u = S.user || {};
+    const name = u.displayName || u.handle || '';
+    $('stAvatar').textContent = name.slice(0, 1);
+    $('stName').textContent = name;
+    $('stEmail').textContent = u.email || (u.handle ? u.handle + '@quantmail.in' : '');
+    st.theme.value = lsGet('quanti.theme') || 'system';
+    st.model.textContent = '';
+    for (const m of S.models) {
+      const o = el('option', '', m.name);
+      o.value = m.key;
+      st.model.append(o);
+    }
+    st.model.value = modelByKey(S.settings.defaultModel) ? S.settings.defaultModel : (S.models[0] && S.models[0].key) || '';
+    st.ins.value = S.settings.instructions || '';
+    st.usage.textContent = 'Loading…';
+    E.settings.showModal();
+    loadUsage();
+  }
+  async function loadUsage() {
+    try {
+      const u = await apiJson('/api/usage');
+      st.usage.textContent = '';
+      const rows = [['Messages', 'messages'], ['Quanti Think', 'think'], ['Images', 'images'], ['Voice', 'voice'], ['Compute', 'compute']];
+      for (const [label, k] of rows) {
+        const used = (u.used && u.used[k]) || 0;
+        const lim = (u.limits && u.limits[k]) || 0;
+        const r = el('div', 'u-row');
+        const p = el('progress');
+        p.max = lim || 1;
+        p.value = Math.min(used, lim || 1);
+        const txt = k === 'compute' ? `${lim ? Math.min(100, Math.round((used / lim) * 100)) : 0}%` : `${used} / ${lim}`;
+        r.append(el('span', '', label), p, el('span', '', txt));
+        st.usage.append(r);
+      }
+      st.usage.append(el('div', 'st-about', 'Limits reset daily at 00:00 UTC (5:30 AM IST).'));
+    } catch (e) { st.usage.textContent = e.message; }
+  }
+  st.theme.addEventListener('change', () => {
+    const v = st.theme.value;
+    lsSet('quanti.theme', v === 'system' ? null : v);
+    applyTheme(v);
+  });
+  $('stSave').addEventListener('click', async (e) => {
+    const b = e.currentTarget;
+    b.disabled = true;
+    try {
+      const data = await apiJson('/api/settings', { method: 'PUT', body: { instructions: st.ins.value, defaultModel: st.model.value } });
+      S.settings = data.settings || {};
+      if (!S.messages.length && !S.imageMode) {
+        const m = modelByKey(S.settings.defaultModel);
+        if (m) { S.model = m; renderModelMenu(); updateComposer(); }
+      }
+      toast('Settings saved');
+    } catch (err) { toast(err.message, true); } finally { b.disabled = false; }
+  });
+  $('stLogout').addEventListener('click', async () => {
+    try { await api('/api/auth/logout', { method: 'POST' }); } catch { /* offline: cookie stays until expiry */ }
+    E.settings.close();
+    S.convs = [];
+    S.messages = [];
+    S.convId = null;
+    history.replaceState(null, '', '/');
+    showLogin();
+  });
+
+  // ---------- global keys & misc ----------
+  document.addEventListener('keydown', (e) => {
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && e.shiftKey && (e.key === 'O' || e.key === 'o')) { e.preventDefault(); if (S.user) newChat(); return; }
+    if (mod && !e.shiftKey && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); if (S.user) { openSidebar(); E.search.focus(); } return; }
+    if (e.key === 'Escape') {
+      if (!E.lightbox.hidden) { closeLightbox(); return; }
+      if (!E.modelMenu.hidden || !E.ctx.hidden) { closeMenus(); return; }
+      if (E.settings.open) return;
+      if (!E.preview.hidden) { closePreview(); return; }
+      if (E.app.classList.contains('sb-open')) { closeSidebar(); return; }
+      if (S.abort) { stop(); return; }
+    }
+  });
+  window.addEventListener('online', () => toast('Back online'));
+  window.addEventListener('offline', () => toast('You are offline', true));
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+  }
+
+  boot();
+})();
