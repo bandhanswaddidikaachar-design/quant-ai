@@ -350,6 +350,68 @@ async function sharePage(env, token) {
   return shareHtml(200, `${title} · Quanti`, `<div class="sh-head"><h1>${escHtml(title)}</h1><p class="sh-meta">Shared from Quanti · ${escHtml(date)}</p></div>${body}<p class="sh-foot">This is a read-only copy of a Quanti chat. Attachments are not shared.</p>`);
 }
 
+// ---------- export & clear-all ----------
+const EXPORT_DAILY = 20;
+async function exportData(env, user) {
+  if ((await bump(env, `u:${user.id}:${today()}:exports`, 1, DAY_TTL)) > EXPORT_DAILY) return fail(429, 'DAILY_LIMIT', 'You have reached today\'s export limit.');
+  const { results: convs } = await env.DB.prepare('SELECT id, title, model, pinned, created_at, updated_at FROM conversations WHERE user_id = ?1 ORDER BY created_at, id').bind(user.id).all();
+  const { results: msgs } = await env.DB.prepare(`SELECT m.conversation_id, m.role, m.content, m.reasoning, m.model, m.attachments, m.created_at FROM messages m
+      JOIN conversations c ON c.id = m.conversation_id WHERE c.user_id = ?1 ORDER BY m.created_at, m.rowid`).bind(user.id).all();
+  const iso = (t) => (t ? new Date(t).toISOString() : null);
+  const byConv = new Map();
+  for (const c of convs) {
+    byConv.set(c.id, { id: c.id, title: c.title, model: c.model, pinned: !!c.pinned, createdAt: iso(c.created_at), updatedAt: iso(c.updated_at), messages: [] });
+  }
+  for (const m of msgs) {
+    const c = byConv.get(m.conversation_id);
+    if (!c) continue;
+    const o = { role: m.role, content: m.content, model: m.model || null, createdAt: iso(m.created_at) };
+    if (m.reasoning) o.reasoning = m.reasoning;
+    const atts = clientAttachments(m.attachments).map((a) => ({ name: a.name || null, type: a.type || null, size: a.size || null, generated: a.generated }));
+    if (atts.length) o.attachments = atts;
+    c.messages.push(o);
+  }
+  const out = {
+    exportedAt: new Date().toISOString(),
+    account: { handle: user.handle || null, displayName: user.display_name || null },
+    settings: parseSettings(user),
+    conversations: [...byConv.values()],
+  };
+  return new Response(JSON.stringify(out, null, 2), {
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'content-disposition': `attachment; filename="quanti-export-${today()}.json"`,
+      'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
+    },
+  });
+}
+
+async function purgeUserMedia(env, userId) {
+  const prefix = `u/${userId}/`;
+  let cursor;
+  for (let i = 0; i < 50; i++) {
+    const page = await env.MEDIA.list({ prefix, cursor, limit: 1000 });
+    const keys = page.objects.map((o) => o.key).filter((k) => k.startsWith(prefix));
+    if (keys.length) await env.MEDIA.delete(keys);
+    if (!page.truncated) break;
+    cursor = page.cursor;
+  }
+}
+
+async function clearConversations(req, env, ctx, user) {
+  const b = await readJson(req, 1000);
+  if (b.confirm !== 'DELETE') return fail(400, 'CONFIRM_REQUIRED', 'Type DELETE to confirm.');
+  const row = await env.DB.prepare('SELECT COUNT(*) AS n FROM conversations WHERE user_id = ?1').bind(user.id).first();
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM shares WHERE user_id = ?1').bind(user.id),
+    env.DB.prepare('DELETE FROM messages WHERE conversation_id IN (SELECT id FROM conversations WHERE user_id = ?1)').bind(user.id),
+    env.DB.prepare('DELETE FROM conversations WHERE user_id = ?1').bind(user.id),
+  ]);
+  ctx.waitUntil(purgeUserMedia(env, user.id).catch((e) => console.error('purge', String(e).slice(0, 200))));
+  return json({ ok: true, deleted: row ? row.n : 0 });
+}
+
 async function createConversation(env, user, title, model) {
   const id = rid('c_').slice(0, 26);
   const t = now();
@@ -888,6 +950,8 @@ async function handle(req, env, ctx) {
     if (method === 'PATCH') return patchConversation(req, env, user, cm[1]);
     if (method === 'DELETE') return deleteConversation(env, ctx, user, cm[1]);
   }
+  if (path === '/api/conversations' && method === 'DELETE') return clearConversations(req, env, ctx, user);
+  if (path === '/api/export' && method === 'GET') return exportData(env, user);
   const shm = path.match(/^\/api\/conversations\/([A-Za-z0-9_]{1,40})\/share$/);
   if (shm) {
     if (method === 'POST') return createShare(req, env, user, shm[1]);
