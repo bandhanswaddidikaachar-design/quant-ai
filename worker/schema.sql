@@ -49,3 +49,14 @@ CREATE TABLE IF NOT EXISTS counters (
   expires_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_counters_exp ON counters(expires_at);
+
+-- Public read-only share links (migration 0003). Only sha256(token) is stored.
+CREATE TABLE IF NOT EXISTS shares (
+  token_hash TEXT PRIMARY KEY,
+  conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at INTEGER NOT NULL,
+  revoked_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_shares_conv ON shares(conversation_id);
+CREATE INDEX IF NOT EXISTS idx_shares_user ON shares(user_id);
