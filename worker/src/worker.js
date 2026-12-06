@@ -791,6 +791,405 @@ async function revokeKey(env, user, id) {
   return json({ ok: true });
 }
 
+// ---------- OpenAI-compatible developer API (/v1, Bearer API key) ----------
+// Cookies are never read here. Requests are not stored in chat history.
+const V1_CREATED = 1767225600;
+const V1_RPM = 60;
+const V1_MAX_BODY = 12_000_000;
+const V1_MAX_TEXT = 120000;
+const V1_MAX_IMAGE = 5 * 1024 * 1024;
+const V1_MAX_IMAGES = 4;
+const V1_MAX_MESSAGES = 200;
+
+class V1Error extends Error {
+  constructor(status, code, message, param = null, headers = {}) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.param = param;
+    this.headers = headers;
+  }
+}
+const v1Type = (status) => (status === 429 ? 'rate_limit_error' : status >= 500 ? 'server_error' : 'invalid_request_error');
+const v1Bad = (message, param = null, code = null) => new V1Error(400, code, message, param);
+const secsToUtcMidnight = () => Math.max(1, Math.ceil((86400000 - (now() % 86400000)) / 1000));
+
+function v1Cors(req) {
+  const h = {
+    'access-control-allow-origin': '*',
+    'access-control-allow-methods': 'GET, POST, OPTIONS',
+    'access-control-allow-headers': 'authorization, content-type',
+    'access-control-expose-headers': 'retry-after, x-request-id',
+    'access-control-max-age': '86400',
+  };
+  const rh = req.headers.get('access-control-request-headers');
+  if (rh && /^[A-Za-z0-9_, -]{1,500}$/.test(rh)) h['access-control-allow-headers'] = rh;
+  return h;
+}
+
+function v1Fail(base, e) {
+  return json({ error: { message: e.message, type: v1Type(e.status), param: e.param ?? null, code: e.code ?? null } }, e.status, { ...base, ...(e.headers || {}) });
+}
+
+async function handleV1(req, env, ctx, url) {
+  const base = { ...v1Cors(req), 'x-request-id': 'req_' + crypto.randomUUID().replace(/-/g, '') };
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: base });
+  try {
+    return await v1Route(req, env, ctx, url, base);
+  } catch (e) {
+    if (e instanceof V1Error) return v1Fail(base, e);
+    if (e instanceof HttpError) return v1Fail(base, new V1Error(e.status, String(e.code || '').toLowerCase() || null, e.message));
+    console.error('v1 unhandled', String(e && e.stack || e).slice(0, 500));
+    return v1Fail(base, new V1Error(500, 'internal_error', 'Something went wrong. Please try again.'));
+  }
+}
+
+async function v1Auth(req, env) {
+  const h = (req.headers.get('authorization') || '').slice(0, 200).trim();
+  const m = /^Bearer\s+(\S+)$/i.exec(h);
+  if (!m || !API_KEY_RE.test(m[1])) {
+    throw new V1Error(401, 'invalid_api_key', 'Missing or invalid API key. Send it as "Authorization: Bearer qk_live_...". Create keys in Quanti settings.');
+  }
+  const row = await env.DB.prepare(`SELECT k.id AS key_id, k.last_used_at, u.id, u.handle, u.email, u.display_name, u.settings
+      FROM api_keys k JOIN users u ON u.id = k.user_id WHERE k.key_hash = ?1 AND k.revoked_at IS NULL`).bind(await sha256hex(m[1])).first();
+  if (!row) throw new V1Error(401, 'invalid_api_key', 'Invalid or revoked API key.');
+  return row;
+}
+
+function v1ResolveModel(name) {
+  if (typeof name !== 'string') return null;
+  const k = name.startsWith('quanti-') ? name.slice(7) : name;
+  return Object.hasOwn(MODEL_BY_KEY, k) ? MODEL_BY_KEY[k] : null;
+}
+const v1Model = (m) => ({ id: 'quanti-' + m.key, object: 'model', created: V1_CREATED, owned_by: 'quantrinity' });
+
+async function v1Route(req, env, ctx, url, base) {
+  const path = url.pathname.replace(/\/+$/, '');
+  const method = req.method;
+  const auth = await v1Auth(req, env);
+
+  const t = now();
+  if ((await bump(env, `k:${auth.key_id}:${Math.floor(t / 60000)}`, 1, 120)) > V1_RPM) {
+    throw new V1Error(429, 'rate_limit_exceeded', `Rate limit of ${V1_RPM} requests per minute reached for this API key.`, null, { 'retry-after': String(Math.max(1, 60 - Math.floor((t % 60000) / 1000))) });
+  }
+  if (!auth.last_used_at || t - auth.last_used_at > 60000) {
+    ctx.waitUntil(env.DB.prepare('UPDATE api_keys SET last_used_at = ?1 WHERE id = ?2').bind(t, auth.key_id).run().catch(() => {}));
+  }
+  if (Math.random() < 0.01) ctx.waitUntil(env.DB.prepare('DELETE FROM counters WHERE expires_at < ?1').bind(t).run().catch(() => {}));
+  const user = { id: auth.id, handle: auth.handle, email: auth.email, display_name: auth.display_name, settings: auth.settings };
+
+  const notAllowed = () => new V1Error(405, 'method_not_allowed', `Method ${method} is not allowed on ${path}.`);
+  if (path === '/v1/models') {
+    if (method !== 'GET') throw notAllowed();
+    return json({ object: 'list', data: MODELS.map(v1Model) }, 200, base);
+  }
+  const mm = path.match(/^\/v1\/models\/([^/]{1,100})$/);
+  if (mm) {
+    if (method !== 'GET') throw notAllowed();
+    let id;
+    try { id = decodeURIComponent(mm[1]); } catch { id = mm[1]; }
+    const m = v1ResolveModel(id);
+    if (!m) throw new V1Error(404, 'model_not_found', `The model '${id.slice(0, 100)}' does not exist.`, 'model');
+    return json(v1Model(m), 200, base);
+  }
+  if (path === '/v1/chat/completions') {
+    if (method !== 'POST') throw notAllowed();
+    return v1Chat(req, env, ctx, user, base);
+  }
+  throw new V1Error(404, 'not_found', `Unknown endpoint ${(path || '/').slice(0, 100)}. Supported: GET /v1/models, POST /v1/chat/completions.`);
+}
+
+async function v1ReadBody(req) {
+  const tooLarge = () => new V1Error(413, 'request_too_large', `Request body is larger than ${Math.round(V1_MAX_BODY / 1e6)} MB.`);
+  if (parseInt(req.headers.get('content-length') || '0', 10) > V1_MAX_BODY) throw tooLarge();
+  const t = await req.text();
+  if (t.length > V1_MAX_BODY) throw tooLarge();
+  let v;
+  try { v = JSON.parse(t); } catch { throw v1Bad('Request body must be valid JSON.', null, 'invalid_json'); }
+  if (!v || typeof v !== 'object' || Array.isArray(v)) throw v1Bad('Request body must be a JSON object.', null, 'invalid_json');
+  return v;
+}
+
+const B64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
+function v1CheckImage(u, param) {
+  if (typeof u !== 'string' || !u.startsWith('data:')) throw v1Bad('Only base64 data URLs (data:image/png;base64,...) are supported for images.', param, 'invalid_image');
+  const comma = u.indexOf(',');
+  if (comma < 0 || comma > 64) throw v1Bad('Invalid image data URL.', param, 'invalid_image');
+  if (!/^image\/(png|jpeg|webp|gif);base64$/.test(u.slice(5, comma).toLowerCase())) throw v1Bad('Images must be base64-encoded PNG, JPEG, WebP or GIF.', param, 'invalid_image');
+  const data = u.slice(comma + 1);
+  if (!data || !B64_RE.test(data)) throw v1Bad('Image data is not valid base64.', param, 'invalid_image');
+  const pad = data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0;
+  if (Math.floor(data.length * 3 / 4) - pad > V1_MAX_IMAGE) throw v1Bad(`Images must be at most ${V1_MAX_IMAGE / 1048576} MB.`, param, 'image_too_large');
+  return u;
+}
+
+function v1ParseMessages(raw) {
+  if (!Array.isArray(raw) || !raw.length) throw v1Bad("'messages' must be a non-empty array.", 'messages');
+  if (raw.length > V1_MAX_MESSAGES) throw v1Bad(`Too many messages (at most ${V1_MAX_MESSAGES}).`, 'messages');
+  const out = [];
+  let chars = 0, images = 0, hasUser = false;
+  for (let i = 0; i < raw.length; i++) {
+    const m = raw[i];
+    const p = `messages[${i}]`;
+    if (!m || typeof m !== 'object' || Array.isArray(m)) throw v1Bad(`${p} must be an object.`, p);
+    const role = m.role === 'developer' ? 'system' : m.role;
+    if (role === 'tool' || role === 'function') throw v1Bad(`Role '${role}' is not supported. Tool calling is not available.`, `${p}.role`, 'unsupported_role');
+    if (role !== 'system' && role !== 'user' && role !== 'assistant') throw v1Bad(`${p}.role must be 'system', 'user' or 'assistant'.`, `${p}.role`);
+    let content = m.content;
+    if (content == null && role === 'assistant') content = '';
+    if (typeof content === 'string') {
+      chars += content.length;
+      out.push({ role, content });
+    } else if (Array.isArray(content)) {
+      const texts = [];
+      const imgs = [];
+      for (let j = 0; j < content.length; j++) {
+        const part = content[j];
+        const pp = `${p}.content[${j}]`;
+        if (!part || typeof part !== 'object') throw v1Bad(`${pp} must be an object.`, pp);
+        if (part.type === 'text') {
+          if (typeof part.text !== 'string') throw v1Bad(`${pp}.text must be a string.`, `${pp}.text`);
+          texts.push(part.text);
+          chars += part.text.length;
+        } else if (part.type === 'image_url') {
+          if (role !== 'user') throw v1Bad('Images are only allowed in user messages.', pp, 'invalid_image');
+          if (++images > V1_MAX_IMAGES) throw v1Bad(`At most ${V1_MAX_IMAGES} images per request.`, pp, 'too_many_images');
+          const iu = part.image_url;
+          imgs.push(v1CheckImage(iu && typeof iu === 'object' ? iu.url : iu, `${pp}.image_url`));
+        } else {
+          throw v1Bad(`${pp}.type '${String(part.type).slice(0, 40)}' is not supported. Use 'text' or 'image_url'.`, `${pp}.type`);
+        }
+      }
+      if (imgs.length) out.push({ role, content: [{ type: 'text', text: texts.join('\n') || 'Describe this image.' }, ...imgs.map((url) => ({ type: 'image_url', image_url: { url } }))] });
+      else out.push({ role, content: texts.join('\n') });
+    } else {
+      throw v1Bad(`${p}.content must be a string or an array of content parts.`, `${p}.content`);
+    }
+    if (role === 'user') hasUser = true;
+    if (chars > V1_MAX_TEXT) throw v1Bad(`Messages are too long (at most ${V1_MAX_TEXT} characters in total).`, 'messages', 'context_length_exceeded');
+  }
+  if (!hasUser) throw v1Bad('At least one user message is required.', 'messages');
+  return { messages: out, chars, images };
+}
+
+function v1Params(body) {
+  if (body.model === undefined || body.model === null || body.model === '') throw v1Bad("'model' is required. Call GET /v1/models for the list.", 'model');
+  if (typeof body.model !== 'string') throw v1Bad("'model' must be a string.", 'model');
+  const model = v1ResolveModel(body.model);
+  if (!model) throw new V1Error(404, 'model_not_found', `The model '${body.model.slice(0, 100)}' does not exist. Call GET /v1/models for the list.`, 'model');
+  if (body.stream != null && typeof body.stream !== 'boolean') throw v1Bad("'stream' must be a boolean.", 'stream');
+  if (body.n != null && body.n !== 1) throw v1Bad('Only n=1 is supported.', 'n');
+  const num = (v) => typeof v === 'number' && Number.isFinite(v);
+  if (body.temperature != null && !(num(body.temperature) && body.temperature >= 0 && body.temperature <= 2)) throw v1Bad("'temperature' must be a number between 0 and 2.", 'temperature');
+  if (body.top_p != null && !(num(body.top_p) && body.top_p > 0 && body.top_p <= 1)) throw v1Bad("'top_p' must be a number greater than 0 and at most 1.", 'top_p');
+  const mtName = body.max_completion_tokens != null ? 'max_completion_tokens' : 'max_tokens';
+  const maxTokens = body[mtName];
+  if (maxTokens != null && !(Number.isInteger(maxTokens) && maxTokens >= 1)) throw v1Bad(`'${mtName}' must be a positive integer.`, mtName);
+  const re = body.reasoning_effort;
+  if (re != null && !['none', 'minimal', 'low', 'medium', 'high'].includes(re)) throw v1Bad("'reasoning_effort' must be one of none, minimal, low, medium, high.", 'reasoning_effort');
+  return {
+    model,
+    stream: body.stream === true,
+    includeUsage: !!(body.stream_options && typeof body.stream_options === 'object' && body.stream_options.include_usage === true),
+    temperature: body.temperature ?? null,
+    topP: body.top_p ?? null,
+    maxTokens: maxTokens ?? null,
+    thinking: re === 'low' || re === 'medium' || re === 'high',
+  };
+}
+
+// Same daily limits and counters as web chat, so API and web share one budget.
+async function v1Quota(env, user, model) {
+  const L = limits(env);
+  const d = today();
+  const uk = `u:${user.id}:${d}`;
+  const c0 = await counts(env, [`${uk}:neurons`, `g:${d}:neurons`]);
+  if (c0[`g:${d}:neurons`] >= L.globalNeurons) throw new V1Error(503, 'capacity', 'Quanti has reached its capacity for today. Please try again tomorrow.', null, { 'retry-after': String(secsToUtcMidnight()) });
+  const daily = (msg) => new V1Error(429, 'daily_limit_exceeded', msg, null, { 'retry-after': String(secsToUtcMidnight()) });
+  if (c0[`${uk}:neurons`] >= L.userNeurons) throw daily('You have reached today\'s usage limit. It resets at 00:00 UTC.');
+  if ((await bump(env, `${uk}:msgs`, 1, DAY_TTL)) > L.msgs) throw daily(`You have reached today's limit of ${L.msgs} messages. It resets at 00:00 UTC.`);
+  if (model.premium && (await bump(env, `${uk}:premium`, 1, DAY_TTL)) > L.premium) {
+    throw new V1Error(429, 'premium_limit_exceeded', `You have used today's ${L.premium} ${model.name} requests. It resets at 00:00 UTC.`, null, { 'retry-after': String(secsToUtcMidnight()) });
+  }
+  return { uk, d };
+}
+
+async function v1Charge(env, q, acc, promptChars) {
+  const u = acc.usage;
+  const n = u && typeof u.neurons === 'number' ? Math.ceil(u.neurons) : Math.ceil((acc.content.length + acc.reasoning.length) / 8) + Math.ceil(promptChars / 32) + 1;
+  try {
+    await bump(env, `${q.uk}:neurons`, n, DAY_TTL);
+    await bump(env, `g:${q.d}:neurons`, n, DAY_TTL);
+  } catch (e) {
+    console.error('v1 charge failed', String(e && e.message || e).slice(0, 200));
+  }
+}
+
+// Yields { content, reasoning, usage, finish } from a Workers AI result (SSE stream or plain object).
+async function* v1Deltas(upstream) {
+  const st = { inThink: false };
+  if (!(upstream instanceof ReadableStream)) {
+    const ch = upstream && upstream.choices && upstream.choices[0];
+    const msg = (ch && ch.message) || {};
+    const r0 = typeof msg.reasoning_content === 'string' ? msg.reasoning_content : typeof msg.reasoning === 'string' ? msg.reasoning : '';
+    const [c, r] = splitThink(st, extractText(upstream));
+    yield { content: c, reasoning: r0 + r, usage: (upstream && upstream.usage) || null, finish: (ch && ch.finish_reason) || null };
+    return;
+  }
+  const parse = (line) => {
+    line = line.replace(/\r$/, '');
+    if (!line.startsWith('data:')) return null;
+    const p = line.slice(5).trim();
+    if (!p || p === '[DONE]') return null;
+    let j;
+    try { j = JSON.parse(p); } catch { return null; }
+    let c = '', r = '', finish = null;
+    const ch = j.choices && j.choices[0];
+    if (ch) {
+      const d = ch.delta || ch.message || {};
+      c = typeof d.content === 'string' ? d.content : '';
+      r = typeof d.reasoning_content === 'string' ? d.reasoning_content : typeof d.reasoning === 'string' ? d.reasoning : '';
+      finish = ch.finish_reason || null;
+    } else if (typeof j.response === 'string') c = j.response;
+    if (c) { const [cc, rr] = splitThink(st, c); c = cc; r += rr; }
+    return { content: c, reasoning: r, usage: j.usage || null, finish };
+  };
+  const reader = upstream.getReader();
+  const dec = new TextDecoder();
+  let buf = '';
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const ev = parse(buf.slice(0, i));
+        buf = buf.slice(i + 1);
+        if (ev) yield ev;
+      }
+    }
+    buf += dec.decode();
+    if (buf) { const ev = parse(buf); if (ev) yield ev; }
+  } finally {
+    reader.cancel().catch(() => {});
+  }
+}
+
+function v1Take(acc, ev) {
+  let c = ev.content || '';
+  const r = ev.reasoning || '';
+  if (!acc.started && c) { c = c.replace(/^\s+/, ''); if (c) acc.started = true; }
+  acc.content += c;
+  acc.reasoning += r;
+  if (ev.usage) acc.usage = ev.usage;
+  if (ev.finish) acc.finish = ev.finish;
+  return [c, r];
+}
+function v1Finish(acc, maxTokens) {
+  if (acc.finish === 'length') return 'length';
+  if (!acc.finish && acc.usage && Number.isFinite(acc.usage.completion_tokens) && acc.usage.completion_tokens >= maxTokens) return 'length';
+  return 'stop';
+}
+function v1Usage(acc, promptChars) {
+  const u = acc.usage || {};
+  const p = Number.isFinite(u.prompt_tokens) ? u.prompt_tokens : Math.ceil(promptChars / 4);
+  const c = Number.isFinite(u.completion_tokens) ? u.completion_tokens : Math.ceil((acc.content.length + acc.reasoning.length) / 4);
+  return { prompt_tokens: p, completion_tokens: c, total_tokens: p + c };
+}
+
+async function v1Chat(req, env, ctx, user, base) {
+  const body = await v1ReadBody(req);
+  const P = v1Params(body);
+  const { messages, chars, images } = v1ParseMessages(body.messages);
+  let model = P.model;
+  if (images && !model.vision) model = MODEL_BY_KEY.fast;
+  const q = await v1Quota(env, user, model);
+
+  const candidates = [model];
+  if (model.key !== 'pro' && !images) candidates.push(MODEL_BY_KEY.pro);
+  if (model.key !== 'fast') candidates.push(MODEL_BY_KEY.fast);
+  let upstream = null, used = null, maxTokens = 0;
+  for (const m of candidates) {
+    if (images && !m.vision) continue;
+    maxTokens = Math.min(P.maxTokens ?? m.maxTokens, m.maxTokens);
+    const params = { messages, stream: true, max_tokens: maxTokens };
+    if (P.temperature != null) params.temperature = P.temperature;
+    if (P.topP != null) params.top_p = P.topP;
+    if (m.key === 'pro') params.chat_template_kwargs = { thinking: P.thinking };
+    try {
+      upstream = await env.AI.run(m.id, params);
+      used = m;
+      break;
+    } catch (e) {
+      console.error('v1 ai.run failed', m.id, String(e && e.message || e).slice(0, 300));
+    }
+  }
+  if (!upstream) throw new V1Error(502, 'upstream_error', 'The model is unavailable right now. Try again or use another model.');
+
+  const id = 'chatcmpl-' + crypto.randomUUID().replace(/-/g, '');
+  const created = Math.floor(now() / 1000);
+  const modelId = 'quanti-' + used.key;
+  const acc = { content: '', reasoning: '', usage: null, finish: null, started: false };
+
+  if (!P.stream) {
+    let failed = false;
+    try {
+      for await (const ev of v1Deltas(upstream)) v1Take(acc, ev);
+    } catch (e) {
+      failed = true;
+      console.error('v1 upstream failed', String(e && e.message || e).slice(0, 300));
+    }
+    ctx.waitUntil(v1Charge(env, q, acc, chars));
+    if (failed) throw new V1Error(502, 'upstream_error', 'The model failed while answering. Try again.');
+    const message = { role: 'assistant', content: acc.content.replace(/\s+$/, '') };
+    if (acc.reasoning) message.reasoning_content = acc.reasoning;
+    return json({
+      id, object: 'chat.completion', created, model: modelId,
+      choices: [{ index: 0, message, logprobs: null, finish_reason: v1Finish(acc, maxTokens) }],
+      usage: v1Usage(acc, chars),
+    }, 200, base);
+  }
+
+  const { readable, writable } = new TransformStream();
+  const writer = writable.getWriter();
+  let gone = false;
+  const send = async (s) => {
+    if (gone) return;
+    try { await writer.write(enc.encode(s)); } catch { gone = true; }
+  };
+  const data = (obj) => 'data: ' + JSON.stringify(obj) + '\n\n';
+  const chunk = (delta, finish = null) => data({ id, object: 'chat.completion.chunk', created, model: modelId, choices: [{ index: 0, delta, logprobs: null, finish_reason: finish }] });
+  const run = (async () => {
+    let failed = false;
+    await send(chunk({ role: 'assistant', content: '' }));
+    try {
+      for await (const ev of v1Deltas(upstream)) {
+        const [c, r] = v1Take(acc, ev);
+        if (r) await send(chunk({ reasoning_content: r }));
+        if (c) await send(chunk({ content: c }));
+        if (gone) break;
+      }
+    } catch (e) {
+      failed = true;
+      console.error('v1 stream failed', String(e && e.message || e).slice(0, 300));
+    }
+    if (failed) {
+      await send(data({ error: { message: 'The model failed while answering. Try again.', type: 'server_error', param: null, code: 'upstream_error' } }));
+    } else {
+      await send(chunk({}, v1Finish(acc, maxTokens)));
+      if (P.includeUsage) await send(data({ id, object: 'chat.completion.chunk', created, model: modelId, choices: [], usage: v1Usage(acc, chars) }));
+    }
+    await send('data: [DONE]\n\n');
+    try { await writer.close(); } catch { /* client gone */ }
+    await v1Charge(env, q, acc, chars);
+  })();
+  ctx.waitUntil(run);
+  return new Response(readable, {
+    headers: { ...base, 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' },
+  });
+}
+
 // ---------- router ----------
 async function handle(req, env, ctx) {
   const url = new URL(req.url);
@@ -798,6 +1197,7 @@ async function handle(req, env, ctx) {
   const method = req.method;
 
   if (path === '/health') return json({ ok: true, service: 'quanti-ai', build: __BUILD });
+  if (path === '/v1' || path.startsWith('/v1/')) return handleV1(req, env, ctx, url);
 
   if (!path.startsWith('/api/') && !path.startsWith('/media/')) {
     if (method !== 'GET' && method !== 'HEAD') return fail(405, 'METHOD', 'Method not allowed');
