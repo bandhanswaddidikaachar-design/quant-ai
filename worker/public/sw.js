@@ -25,7 +25,7 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
   const p = url.pathname;
-  if (p.startsWith('/api/') || p.startsWith('/media/') || p === '/sandbox' || p === '/health' || p === '/sw.js') return;
+  if (p.startsWith('/api/') || p.startsWith('/media/') || p.startsWith('/s/') || p === '/sandbox' || p === '/health' || p === '/sw.js') return;
 
   const isNav = req.mode === 'navigate';
   const key = isNav ? '/' : SHELL.includes(p) ? p : null;

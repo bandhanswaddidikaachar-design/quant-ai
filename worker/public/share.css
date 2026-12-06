@@ -1,0 +1,13 @@
+/* Read-only shared chat page (/s/:token). Loaded after app.css; restores normal document scrolling. */
+html,body.share{height:auto}
+body.share{overflow:auto;min-height:100vh}
+.sh-top{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-content:space-between;gap:12px;height:56px;padding:0 20px;background:color-mix(in srgb,var(--bg) 88%,transparent);border-bottom:1px solid var(--line);backdrop-filter:blur(8px)}
+.sh-brand{display:inline-flex;align-items:center;gap:8px;font-weight:650;color:var(--fg);text-decoration:none}
+.sh-brand img{width:26px;height:26px}
+.sh-top .btn{height:34px;padding:0 14px;font-size:14px}
+.sh-head{margin:28px 0 8px}
+.sh-head h1{font-size:24px;line-height:1.3;margin:0 0 4px;letter-spacing:-.01em;overflow-wrap:anywhere}
+.sh-meta{color:var(--fg3);font-size:13.5px;margin:0}
+.sh-note{display:inline-block;font-size:12.5px;color:var(--fg3);border:1px dashed var(--line2);border-radius:var(--r2);padding:4px 10px;margin-bottom:8px}
+.sh-plain{white-space:pre-wrap}
+.sh-foot{margin:36px 0 12px;padding-top:16px;border-top:1px solid var(--line);color:var(--fg3);font-size:13px;text-align:center}

@@ -43,6 +43,7 @@
   <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v14M5 12l7 7 7-7"/></symbol>
   <symbol id="i-newchat" viewBox="0 0 24 24"><path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6"/><path d="M18.4 2.6a2 2 0 0 1 2.9 2.9L12 14.8 8 16l1.2-4z"/></symbol>
   <symbol id="i-play" viewBox="0 0 24 24"><path d="m8 5 11 7-11 7z"/></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24"><path d="M10 13.5a4 4 0 0 0 5.7.3l3-3a4 4 0 0 0-5.7-5.6l-1.6 1.6"/><path d="M14 10.5a4 4 0 0 0-5.7-.3l-3 3a4 4 0 0 0 5.7 5.6l1.6-1.6"/></symbol>
 </svg>
 
 <div id="splash" class="splash">
@@ -91,6 +92,7 @@
         <div id="modelMenu" class="menu model-menu" role="listbox" aria-label="Choose model" hidden></div>
       </div>
       <div class="spacer"></div>
+      <button id="shareTop" class="icon-btn" type="button" aria-label="Share chat" title="Share" hidden><svg class="ic"><use href="#i-share"/></svg></button>
       <button id="newChatTop" class="icon-btn" type="button" aria-label="New chat" title="New chat"><svg class="ic"><use href="#i-newchat"/></svg></button>
     </header>
 
@@ -184,11 +186,45 @@
   -d '{"model":"quanti-pro","messages":[{"role":"user","content":"Hello"}]}'</pre><button id="stKeySnippetCopy" class="btn" type="button">Copy</button></div>
         <div class="st-about">Base URL: <code>https://ai.quantrinity.in/v1</code>. Models: <code>quanti-pro</code>, <code>quanti-fast</code>, <code>quanti-think</code>, <code>quanti-code</code>, <code>quanti-open</code>, <code>quanti-vision</code>. Streaming is supported. Limit: 60 requests per minute per key.</div>
       </details>
+    <section class="st-sec">
+      <h3>Keyboard shortcuts</h3>
+      <dl id="stShortcuts" class="keys"></dl>
+    </section>
+    <section class="st-sec">
+      <h3>Data controls</h3>
+      <div class="st-row">
+        <div><div class="st-label">Export data</div><div class="st-about">Download all your chats and messages as a JSON file.</div></div>
+        <button id="stExport" class="btn" type="button"><svg class="ic sm"><use href="#i-download"/></svg>Export</button>
+      </div>
+      <div class="st-row st-danger">
+        <div><div class="st-label">Delete all chats</div><div class="st-about">Removes every chat, its files and images, and all share links. This cannot be undone.</div></div>
+      </div>
+      <div class="st-row">
+        <label class="field st-confirm"><span>Type DELETE to confirm</span>
+          <input id="stClearConfirm" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="10"></label>
+        <button id="stClear" class="btn danger" type="button" disabled><svg class="ic sm"><use href="#i-trash"/></svg>Delete all</button>
+      </div>
     </section>
     <section class="st-sec st-foot">
       <div class="st-about">Quanti runs open-weight models (DeepSeek, Llama, GLM, Qwen, gpt-oss, Gemma, FLUX, Whisper) on Cloudflare. Your chats are private to your account.</div>
       <button id="stLogout" class="btn danger" type="button"><svg class="ic sm"><use href="#i-logout"/></svg>Sign out</button>
     </section>
+  </div>
+</dialog>
+
+<dialog id="shareDlg" class="dialog sh-dlg" aria-labelledby="shTitle">
+  <div class="dlg-head"><h2 id="shTitle">Share chat</h2><button id="shClose" class="icon-btn" type="button" aria-label="Close"><svg class="ic"><use href="#i-x"/></svg></button></div>
+  <div class="dlg-body">
+    <p class="st-about">Anyone with the link can read this chat as it is now. Messages you send later, attachments, images and your account details are not shared.</p>
+    <div id="shStatus" class="st-about" role="status"></div>
+    <div id="shLinkRow" class="sh-link" hidden>
+      <input id="shUrl" readonly aria-label="Share link">
+      <button id="shCopy" class="btn" type="button">Copy</button>
+    </div>
+    <div class="st-actions sh-acts">
+      <button id="shRevoke" class="btn danger" type="button" hidden>Turn off link</button>
+      <button id="shCreate" class="btn primary" type="button">Create link</button>
+    </div>
   </div>
 </dialog>
 

@@ -257,6 +257,10 @@ kbd.kbd{font:11px var(--mono);color:var(--fg3);margin-left:auto}
 .pv-frame{flex:1;min-height:0;background:#fff}
 .pv-frame iframe{width:100%;height:100%;border:0;display:block;background:#fff}
 @media (min-width:861px){
+  /* Full-height panel: spans the topbar too; thread and topbar make room for it. */
+  .app.pv-open .preview{position:absolute;top:0;right:0;bottom:0;width:clamp(340px,46%,760px);min-width:0;max-width:none;z-index:20}
+  .app.pv-open .topbar,.app.pv-open .thread{margin-right:clamp(340px,46%,760px)}
+  .app.pv-open .pv-head{height:56px}
   .app.pv-open .composer-wrap{margin:0;max-width:none;width:calc(100% - clamp(340px,46%,760px))}
   .app.pv-open .composer,.app.pv-open .edit-banner{max-width:800px;margin-left:auto;margin-right:auto}
   .app.pv-open .jump{left:calc((100% - clamp(340px,46%,760px)) / 2)}
@@ -302,6 +306,21 @@ kbd.kbd{font:11px var(--mono);color:var(--fg3);margin-left:auto}
 .key-snippet{position:relative}
 .key-snippet pre{margin:0;padding:12px 12px 12px;padding-right:72px;border-radius:var(--r2);background:var(--code);font-size:12px;line-height:1.5;overflow-x:auto;white-space:pre}
 .key-snippet .btn{position:absolute;top:6px;right:6px;padding:4px 10px;font-size:12px}
+.keys{display:grid;grid-template-columns:auto 1fr;gap:8px 16px;margin:0;align-items:center;font-size:13.5px}
+.keys dt{display:flex;gap:4px;flex-wrap:wrap}
+.keys dd{margin:0;color:var(--fg2)}
+kbd.key{font:12px var(--mono);padding:2px 7px;border-radius:6px;border:1px solid var(--line2);border-bottom-width:2px;background:var(--bg3);color:var(--fg)}
+.st-row{display:flex;align-items:flex-end;justify-content:space-between;gap:12px}
+.st-row>div{min-width:0}
+.st-label{font-weight:550;font-size:14px}
+.st-danger .st-label{color:var(--danger)}
+.st-confirm{flex:1;max-width:260px}
+.st-confirm input{padding:8px 10px;font:14px var(--mono)}
+.st-row .btn{flex:none}
+.sh-dlg .dlg-body{display:flex;flex-direction:column;gap:12px}
+.sh-link{display:flex;gap:8px}
+.sh-link input{flex:1;min-width:0;background:var(--bg);border:1px solid var(--line2);border-radius:var(--r2);padding:8px 12px;font:13.5px var(--mono);color:var(--fg);outline:none}
+.sh-acts{gap:8px}
 
 /* lightbox, toasts */
 .lightbox{position:fixed;inset:0;z-index:90;background:rgba(0,0,0,.88);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:20px}
