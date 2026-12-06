@@ -118,7 +118,9 @@ for (const [p, buf] of files) {
     assets[p] = { t, b: text };
   }
 }
-const bundle = `const __ASSETS = ${JSON.stringify(assets)};\nconst __BUILD = ${JSON.stringify(BUILD)};\n${workerSrc}`;
+// md.js is also evaluated in the Worker so /s/:token pages render markdown server-side (it sets globalThis.QuantiMD).
+const mdSrc = files.get('/md.js').toString('utf8');
+const bundle = `${mdSrc}\nconst __ASSETS = ${JSON.stringify(assets)};\nconst __BUILD = ${JSON.stringify(BUILD)};\n${workerSrc}`;
 
 const dist = join(ROOT, 'dist');
 mkdirSync(dist, { recursive: true });

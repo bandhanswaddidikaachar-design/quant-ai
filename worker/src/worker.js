@@ -266,6 +266,90 @@ async function deleteConversation(env, ctx, user, id) {
   return json({ ok: true });
 }
 
+// ---------- share links ----------
+// The raw token exists only in the URL; D1 stores sha256(token). A new link revokes the previous one.
+const SHARE_TOKEN_RE = /^[A-Za-z0-9_-]{32}$/;
+const SHARE_DAILY = 50;
+
+async function createShare(req, env, user, id) {
+  const conv = await ownConv(env, user, id);
+  if (!conv) return fail(404, 'NOT_FOUND', 'Chat not found');
+  if ((await bump(env, `u:${user.id}:${today()}:shares`, 1, DAY_TTL)) > SHARE_DAILY) return fail(429, 'DAILY_LIMIT', 'You have reached today\'s share link limit.');
+  const token = b64url(crypto.getRandomValues(new Uint8Array(24)));
+  const t = now();
+  await env.DB.batch([
+    env.DB.prepare('UPDATE shares SET revoked_at = ?1 WHERE conversation_id = ?2 AND user_id = ?3 AND revoked_at IS NULL').bind(t, id, user.id),
+    env.DB.prepare('INSERT INTO shares (token_hash, conversation_id, user_id, created_at) VALUES (?1, ?2, ?3, ?4)').bind(await sha256hex(token), id, user.id, t),
+  ]);
+  return json({ url: new URL(req.url).origin + '/s/' + token, createdAt: t }, 201);
+}
+
+async function getShare(env, user, id) {
+  const conv = await ownConv(env, user, id);
+  if (!conv) return fail(404, 'NOT_FOUND', 'Chat not found');
+  const row = await env.DB.prepare('SELECT created_at FROM shares WHERE conversation_id = ?1 AND user_id = ?2 AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1').bind(id, user.id).first();
+  return json({ active: !!row, createdAt: row ? row.created_at : null });
+}
+
+async function revokeShare(env, user, id) {
+  const conv = await ownConv(env, user, id);
+  if (!conv) return fail(404, 'NOT_FOUND', 'Chat not found');
+  const r = await env.DB.prepare('UPDATE shares SET revoked_at = ?1 WHERE conversation_id = ?2 AND user_id = ?3 AND revoked_at IS NULL').bind(now(), id, user.id).run();
+  return json({ ok: true, revoked: (r && r.meta && r.meta.changes) || 0 });
+}
+
+function escHtml(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+}
+// Markdown via the bundled QuantiMD (public/md.js, prepended by deploy.mjs). Copy/Preview buttons are app-only.
+function shareMarkdown(src) {
+  const md = globalThis.QuantiMD;
+  if (!md || typeof md.render !== 'function') return '<p class="sh-plain">' + escHtml(src) + '</p>';
+  return md.render(src).replace(/<span class="code-acts">[\s\S]*?<\/span>/g, '');
+}
+function shareMessage(m) {
+  const atts = clientAttachments(m.attachments);
+  const gen = atts.filter((a) => a.generated).length;
+  const files = atts.length - gen;
+  let note = '';
+  if (files) note += `<div class="sh-note">${files === 1 ? 'File attached' : files + ' files attached'} (not shared)</div>`;
+  if (gen) note += `<div class="sh-note">${gen === 1 ? 'Generated image' : gen + ' generated images'} (not included)</div>`;
+  if (m.role === 'user') return `<div class="msg user">${note}${m.content ? `<div class="bubble">${escHtml(m.content)}</div>` : ''}</div>`;
+  return `<div class="msg asst"><div class="head"><img src="/icon.svg" alt=""><b>Quanti</b></div>${note}${m.content ? `<div class="md">${shareMarkdown(m.content)}</div>` : ''}</div>`;
+}
+
+const SHARE_CSP = "default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+function shareHtml(status, title, main) {
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><title>${escHtml(title)}</title><link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="stylesheet" href="/app.css"><link rel="stylesheet" href="/share.css"></head><body class="share"><header class="sh-top"><a class="sh-brand" href="/"><img src="/icon.svg" alt="">Quanti</a><a class="btn primary" href="/">Try Quanti</a></header><main class="messages">${main}</main></body></html>`;
+  return new Response(html, {
+    status,
+    headers: securityHeaders({
+      'content-type': 'text/html; charset=utf-8',
+      'content-security-policy': SHARE_CSP,
+      'x-robots-tag': 'noindex, nofollow',
+      'referrer-policy': 'no-referrer',
+      'cache-control': 'no-store',
+      'x-frame-options': 'DENY',
+    }),
+  });
+}
+const shareNotFound = () => shareHtml(404, 'Link not found · Quanti', '<div class="sh-head"><h1>This link is not available</h1><p class="sh-meta">The share link is invalid or was turned off by its owner.</p></div>');
+
+async function sharePage(env, token) {
+  if (!SHARE_TOKEN_RE.test(token)) return shareNotFound();
+  const row = await env.DB.prepare(`SELECT s.created_at AS shared_at, c.id, c.title FROM shares s
+      JOIN conversations c ON c.id = s.conversation_id AND c.user_id = s.user_id
+      WHERE s.token_hash = ?1 AND s.revoked_at IS NULL`).bind(await sha256hex(token)).first();
+  if (!row) return shareNotFound();
+  // Snapshot: only messages that existed when the link was created.
+  const { results } = await env.DB.prepare('SELECT role, content, attachments FROM messages WHERE conversation_id = ?1 AND created_at <= ?2 ORDER BY created_at, rowid LIMIT 1000')
+    .bind(row.id, row.shared_at).all();
+  const date = new Date(row.shared_at).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' });
+  const title = row.title || 'Shared chat';
+  const body = results.length ? results.map(shareMessage).join('') : '<p class="sh-meta">This chat has no messages.</p>';
+  return shareHtml(200, `${title} · Quanti`, `<div class="sh-head"><h1>${escHtml(title)}</h1><p class="sh-meta">Shared from Quanti · ${escHtml(date)}</p></div>${body}<p class="sh-foot">This is a read-only copy of a Quanti chat. Attachments are not shared.</p>`);
+}
+
 async function createConversation(env, user, title, model) {
   const id = rid('c_').slice(0, 26);
   const t = now();
@@ -762,6 +846,8 @@ async function handle(req, env, ctx) {
   if (!path.startsWith('/api/') && !path.startsWith('/media/')) {
     if (method !== 'GET' && method !== 'HEAD') return fail(405, 'METHOD', 'Method not allowed');
     if (path === '/sandbox') return serveAsset(req, '/sandbox.html', url);
+    const sm = path.match(/^\/s\/([^/]{1,64})$/);
+    if (sm) return sharePage(env, sm[1]);
     if (path !== '/index.html') {
       const r = serveAsset(req, path, url);
       if (r) return r;
@@ -801,6 +887,12 @@ async function handle(req, env, ctx) {
     if (method === 'GET') return getConversation(env, user, cm[1]);
     if (method === 'PATCH') return patchConversation(req, env, user, cm[1]);
     if (method === 'DELETE') return deleteConversation(env, ctx, user, cm[1]);
+  }
+  const shm = path.match(/^\/api\/conversations\/([A-Za-z0-9_]{1,40})\/share$/);
+  if (shm) {
+    if (method === 'POST') return createShare(req, env, user, shm[1]);
+    if (method === 'GET') return getShare(env, user, shm[1]);
+    if (method === 'DELETE') return revokeShare(env, user, shm[1]);
   }
   if (path === '/api/chat' && method === 'POST') return chat(req, env, ctx, user);
   if (path === '/api/image' && method === 'POST') return generateImage(req, env, user);
