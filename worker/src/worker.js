@@ -751,6 +751,46 @@ function serveAsset(req, path, url) {
   return new Response(body, { headers });
 }
 
+// ---------- developer API keys (session-managed) ----------
+const API_KEY_RE = /^qk_live_[A-Za-z0-9_-]{43}$/;
+const MAX_ACTIVE_KEYS = 10;
+const KEYS_CREATED_DAY = 30;
+
+function publicKey(r) {
+  return { id: r.id, name: r.name, prefix: r.prefix, createdAt: r.created_at, lastUsedAt: r.last_used_at ?? null };
+}
+
+async function listKeys(env, user) {
+  const { results } = await env.DB.prepare('SELECT id, name, prefix, created_at, last_used_at FROM api_keys WHERE user_id = ?1 AND revoked_at IS NULL ORDER BY created_at DESC')
+    .bind(user.id).all();
+  return json({ keys: results.map(publicKey), max: MAX_ACTIVE_KEYS });
+}
+
+async function createKey(req, env, user) {
+  const b = await readJson(req, 4000);
+  const name = (typeof b.name === 'string' ? b.name.replace(/\s+/g, ' ').trim().slice(0, 60) : '') || 'API key';
+  if ((await bump(env, `u:${user.id}:${today()}:keys`, 1, DAY_TTL)) > KEYS_CREATED_DAY) {
+    return fail(429, 'DAILY_LIMIT', 'You have created too many API keys today. Try again tomorrow.');
+  }
+  const key = 'qk_live_' + b64url(crypto.getRandomValues(new Uint8Array(32)));
+  const id = rid('k_').slice(0, 26);
+  const prefix = key.slice(0, 12);
+  const t = now();
+  const r = await env.DB.prepare(`INSERT INTO api_keys (id, user_id, name, prefix, key_hash, created_at)
+      SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE (SELECT COUNT(*) FROM api_keys WHERE user_id = ?2 AND revoked_at IS NULL) < ?7`)
+    .bind(id, user.id, name, prefix, await sha256hex(key), t, MAX_ACTIVE_KEYS).run();
+  if (!r || !r.meta || !r.meta.changes) return fail(409, 'KEY_LIMIT', `You can have up to ${MAX_ACTIVE_KEYS} active API keys. Revoke one first.`);
+  // The full key is returned once and never stored.
+  return json({ key, apiKey: publicKey({ id, name, prefix, created_at: t, last_used_at: null }) }, 201);
+}
+
+async function revokeKey(env, user, id) {
+  const r = await env.DB.prepare('UPDATE api_keys SET revoked_at = ?1 WHERE id = ?2 AND user_id = ?3 AND revoked_at IS NULL')
+    .bind(now(), id, user.id).run();
+  if (!r || !r.meta || !r.meta.changes) return fail(404, 'NOT_FOUND', 'API key not found');
+  return json({ ok: true });
+}
+
 // ---------- router ----------
 async function handle(req, env, ctx) {
   const url = new URL(req.url);
@@ -807,6 +847,10 @@ async function handle(req, env, ctx) {
   if (path === '/api/upload' && method === 'POST') return upload(req, env, user);
   if (path === '/api/transcribe' && method === 'POST') return transcribe(req, env, user);
   if (path === '/api/tts' && method === 'POST') return tts(req, env, user);
+  if (path === '/api/keys' && method === 'GET') return listKeys(env, user);
+  if (path === '/api/keys' && method === 'POST') return createKey(req, env, user);
+  const km = path.match(/^\/api\/keys\/(k_[a-f0-9]{24})$/);
+  if (km && method === 'DELETE') return revokeKey(env, user, km[1]);
   return fail(404, 'NOT_FOUND', 'Not found');
 }
 
