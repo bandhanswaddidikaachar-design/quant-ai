@@ -166,6 +166,25 @@
       <h3>Today's usage</h3>
       <div id="stUsage" class="usage"></div>
     </section>
+    <section class="st-sec" aria-labelledby="stKeysTitle">
+      <h3 id="stKeysTitle">API keys</h3>
+      <div class="st-about">Use Quanti from your own apps with an OpenAI-compatible API. Requests count toward your daily limits and are not saved to your chats.</div>
+      <div id="stKeyNew" class="key-new" hidden>
+        <div class="key-new-note">Copy this key now. You won't be able to see it again.</div>
+        <div class="key-new-row"><input id="stKeyValue" class="key-value" type="text" readonly aria-label="New API key" spellcheck="false" autocomplete="off"><button id="stKeyCopy" class="btn" type="button">Copy</button></div>
+        <div class="st-actions"><button id="stKeyDone" class="link-btn" type="button">Done</button></div>
+      </div>
+      <ul id="stKeys" class="key-list" aria-live="polite"></ul>
+      <div class="key-create"><input id="stKeyName" type="text" maxlength="60" placeholder="Key name, for example My script" aria-label="New key name" autocomplete="off"><button id="stKeyCreate" class="btn primary" type="button">Create key</button></div>
+      <details class="key-help">
+        <summary>How to use it</summary>
+        <div class="key-snippet"><pre id="stKeySnippet">curl https://ai.quantrinity.in/v1/chat/completions \
+  -H "Authorization: Bearer $QUANTI_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"quanti-pro","messages":[{"role":"user","content":"Hello"}]}'</pre><button id="stKeySnippetCopy" class="btn" type="button">Copy</button></div>
+        <div class="st-about">Base URL: <code>https://ai.quantrinity.in/v1</code>. Models: <code>quanti-pro</code>, <code>quanti-fast</code>, <code>quanti-think</code>, <code>quanti-code</code>, <code>quanti-open</code>, <code>quanti-vision</code>. Streaming is supported. Limit: 60 requests per minute per key.</div>
+      </details>
+    </section>
     <section class="st-sec st-foot">
       <div class="st-about">Quanti runs open-weight models (DeepSeek, Llama, GLM, Qwen, gpt-oss, Gemma, FLUX, Whisper) on Cloudflare. Your chats are private to your account.</div>
       <button id="stLogout" class="btn danger" type="button"><svg class="ic sm"><use href="#i-logout"/></svg>Sign out</button>

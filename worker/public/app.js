@@ -1319,6 +1319,7 @@
     st.usage.textContent = 'Loading…';
     E.settings.showModal();
     loadUsage();
+    loadKeys();
   }
   async function loadUsage() {
     try {
@@ -1366,6 +1367,66 @@
     history.replaceState(null, '', '/');
     showLogin();
   });
+
+  // ---------- API keys (settings) ----------
+  const kk = { list: $('stKeys'), name: $('stKeyName'), create: $('stKeyCreate'), fresh: $('stKeyNew'), value: $('stKeyValue') };
+  function hideFreshKey() { kk.value.value = ''; kk.fresh.hidden = true; }
+  function keyDate(ms) {
+    try { return new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }); } catch { return ''; }
+  }
+  function renderKeys(keys) {
+    kk.list.textContent = '';
+    if (!keys.length) { kk.list.append(el('li', 'key-empty', 'No API keys yet.')); return; }
+    for (const k of keys) {
+      const li = el('li', 'key-item');
+      const meta = el('div', 'key-meta');
+      meta.append(el('span', 'key-name', k.name));
+      const sub = el('span', 'key-sub');
+      sub.append(el('code', '', k.prefix + '…'), document.createTextNode(` · Created ${keyDate(k.createdAt)} · ${k.lastUsedAt ? 'Last used ' + keyDate(k.lastUsedAt) : 'Never used'}`));
+      meta.append(sub);
+      const rm = el('button', 'btn danger', 'Revoke');
+      rm.type = 'button';
+      rm.addEventListener('click', () => revokeKey(k, rm));
+      li.append(meta, rm);
+      kk.list.append(li);
+    }
+  }
+  async function loadKeys() {
+    hideFreshKey();
+    kk.list.textContent = '';
+    kk.list.append(el('li', 'key-empty', 'Loading…'));
+    try { renderKeys((await apiJson('/api/keys')).keys || []); } catch (e) {
+      kk.list.textContent = '';
+      kk.list.append(el('li', 'key-empty', e.message));
+    }
+  }
+  async function createKey() {
+    kk.create.disabled = true;
+    try {
+      const data = await apiJson('/api/keys', { method: 'POST', body: { name: kk.name.value.trim() } });
+      kk.name.value = '';
+      kk.value.value = data.key;
+      kk.fresh.hidden = false;
+      kk.value.focus();
+      kk.value.select();
+      renderKeys((await apiJson('/api/keys')).keys || []);
+    } catch (e) { toast(e.message, true); } finally { kk.create.disabled = false; }
+  }
+  async function revokeKey(k, btn) {
+    if (!confirm(`Revoke "${k.name}"? Apps using this key will stop working immediately.`)) return;
+    btn.disabled = true;
+    try {
+      await apiJson('/api/keys/' + encodeURIComponent(k.id), { method: 'DELETE' });
+      toast('API key revoked');
+      renderKeys((await apiJson('/api/keys')).keys || []);
+    } catch (e) { toast(e.message, true); btn.disabled = false; }
+  }
+  kk.create.addEventListener('click', createKey);
+  kk.name.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); createKey(); } });
+  $('stKeyCopy').addEventListener('click', (e) => { if (kk.value.value) copyText(kk.value.value, e.currentTarget); });
+  $('stKeyDone').addEventListener('click', hideFreshKey);
+  $('stKeySnippetCopy').addEventListener('click', (e) => copyText($('stKeySnippet').textContent, e.currentTarget));
+  E.settings.addEventListener('close', hideFreshKey);
 
   // ---------- global keys & misc ----------
   document.addEventListener('keydown', (e) => {
