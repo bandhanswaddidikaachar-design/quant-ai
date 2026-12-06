@@ -219,7 +219,9 @@
   function setTitle() {
     const c = S.convs.find((x) => x.id === S.convId);
     document.title = c && c.title && c.title !== 'New chat' ? c.title + ' · Quanti' : 'Quanti AI';
+    syncShareBtn();
   }
+  function syncShareBtn() { $('shareTop').hidden = !S.convId; }
 
   function newChat(push = true) {
     stop();
@@ -228,6 +230,7 @@
     S.messages = [];
     S.loading = false;
     cancelEdit();
+    closePreview();
     if (push && location.pathname !== '/') history.pushState(null, '', '/');
     renderMessages();
     renderConvs();
@@ -243,6 +246,8 @@
     S.messages = [];
     S.loading = true;
     cancelEdit();
+    closePreview();
+    syncShareBtn();
     if (push) history.pushState(null, '', '/c/' + id);
     renderMessages();
     renderConvs();
@@ -364,6 +369,7 @@
     };
     item('edit', 'Rename', () => startRename(c));
     item('pin', c.pinned ? 'Unpin' : 'Pin', () => patchConv(c, { pinned: !c.pinned }));
+    item('share', 'Share', () => openShare(c));
     item('download', 'Export as Markdown', () => exportConv(c));
     item('trash', 'Delete', () => deleteConv(c), 'danger');
     m.hidden = false;
@@ -1085,6 +1091,7 @@
           gotMeta = true;
           if (!S.convId) {
             S.convId = ev.conversationId;
+            syncShareBtn();
             history.pushState(null, '', '/c/' + ev.conversationId);
             upsertConv({ id: ev.conversationId, title: 'New chat', model: ev.model, pinned: 0 }, true);
           }
@@ -1367,15 +1374,120 @@
     showLogin();
   });
 
+  // ---------- share links ----------
+  const sh = { dlg: $('shareDlg'), status: $('shStatus'), row: $('shLinkRow'), url: $('shUrl'), copy: $('shCopy'), create: $('shCreate'), revoke: $('shRevoke'), conv: null };
+  function shareState(active, url, createdAt) {
+    sh.row.hidden = !url;
+    sh.url.value = url || '';
+    sh.revoke.hidden = !active;
+    sh.create.textContent = active ? 'Create new link' : 'Create link';
+    sh.status.textContent = active
+      ? (url ? 'Link created. It shows the chat up to now.' : `A link is on (created ${new Date(createdAt).toLocaleString()}). For security it can't be shown again; create a new link to get one.`)
+      : 'No link yet. This chat is private.';
+  }
+  async function openShare(c) {
+    if (!c || !c.id) return;
+    closeMenus();
+    sh.conv = c.id;
+    shareState(false, '', 0);
+    sh.status.textContent = 'Loading…';
+    sh.dlg.showModal();
+    try {
+      const d = await apiJson('/api/conversations/' + encodeURIComponent(c.id) + '/share');
+      if (sh.conv === c.id) shareState(d.active, '', d.createdAt);
+    } catch (e) { if (sh.conv === c.id) sh.status.textContent = e.message; }
+  }
+  $('shareTop').addEventListener('click', () => { const c = S.convs.find((x) => x.id === S.convId) || (S.convId && { id: S.convId }); openShare(c); });
+  $('shClose').addEventListener('click', () => sh.dlg.close());
+  sh.dlg.addEventListener('click', (e) => { if (e.target === sh.dlg) sh.dlg.close(); });
+  sh.dlg.addEventListener('close', () => { sh.conv = null; sh.url.value = ''; });
+  sh.copy.addEventListener('click', (e) => copyText(sh.url.value, e.currentTarget));
+  sh.create.addEventListener('click', async () => {
+    const id = sh.conv;
+    if (!id) return;
+    sh.create.disabled = true;
+    try {
+      const d = await apiJson('/api/conversations/' + encodeURIComponent(id) + '/share', { method: 'POST', body: {} });
+      if (sh.conv !== id) return;
+      shareState(true, d.url, d.createdAt);
+      sh.url.select();
+      copyText(d.url);
+    } catch (e) { toast(e.message, true); } finally { sh.create.disabled = false; }
+  });
+  sh.revoke.addEventListener('click', async () => {
+    const id = sh.conv;
+    if (!id) return;
+    sh.revoke.disabled = true;
+    try {
+      await apiJson('/api/conversations/' + encodeURIComponent(id) + '/share', { method: 'DELETE' });
+      if (sh.conv === id) shareState(false, '', 0);
+      toast('Share link turned off');
+    } catch (e) { toast(e.message, true); } finally { sh.revoke.disabled = false; }
+  });
+
+  // ---------- data controls ----------
+  const clr = { input: $('stClearConfirm'), btn: $('stClear') };
+  clr.input.addEventListener('input', () => { clr.btn.disabled = clr.input.value.trim() !== 'DELETE'; });
+  E.settings.addEventListener('close', () => { clr.input.value = ''; clr.btn.disabled = true; });
+  $('stExport').addEventListener('click', async (e) => {
+    const b = e.currentTarget;
+    b.disabled = true;
+    try {
+      const res = await api('/api/export');
+      if (!res.ok) throw await errorFrom(res);
+      const text = await res.text();
+      download(`quanti-export-${new Date().toISOString().slice(0, 10)}.json`, text, 'application/json;charset=utf-8');
+      toast('Export downloaded');
+    } catch (err) { toast(err.status === 0 || !err.message ? 'Export failed. Try again.' : err.message, true); } finally { b.disabled = false; }
+  });
+  clr.btn.addEventListener('click', async () => {
+    if (clr.input.value.trim() !== 'DELETE') return;
+    clr.btn.disabled = true;
+    try {
+      const d = await apiJson('/api/conversations', { method: 'DELETE', body: { confirm: 'DELETE' } });
+      S.convs = [];
+      renderConvs();
+      E.settings.close();
+      newChat();
+      toast(d.deleted === 1 ? '1 chat deleted' : `${d.deleted || 0} chats deleted`);
+    } catch (err) { toast(err.message, true); clr.btn.disabled = clr.input.value.trim() !== 'DELETE'; }
+  });
+
+  // ---------- shortcuts help ----------
+  (function renderKeys() {
+    const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+    const mod = mac ? '⌘' : 'Ctrl';
+    const rows = [
+      [[mod, 'K'], 'Search chats'],
+      [[mod, 'Shift', 'O'], 'New chat'],
+      [['Enter'], 'Send message'],
+      [['Shift', 'Enter'], 'New line'],
+      [['Esc'], 'Stop reply, close preview or menus'],
+    ];
+    const dl = $('stKeys');
+    for (const [keys, label] of rows) {
+      const dt = el('dt');
+      keys.forEach((k, i) => { if (i) dt.append(' '); dt.append(el('kbd', 'key', k)); });
+      dl.append(dt, el('dd', '', label));
+    }
+    const nk = document.querySelector('#newChat kbd');
+    if (nk) nk.textContent = mac ? '⌘ ⇧ O' : 'Ctrl Shift O';
+  })();
+
   // ---------- global keys & misc ----------
   document.addEventListener('keydown', (e) => {
     const mod = e.ctrlKey || e.metaKey;
     if (mod && e.shiftKey && (e.key === 'O' || e.key === 'o')) { e.preventDefault(); if (S.user) newChat(); return; }
-    if (mod && !e.shiftKey && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); if (S.user) { openSidebar(); E.search.focus(); } return; }
+    if (mod && !e.shiftKey && (e.key === 'k' || e.key === 'K')) {
+      e.preventDefault();
+      // The backdrop only belongs to the mobile drawer; on desktop the sidebar is always visible.
+      if (S.user) { if (matchMedia('(max-width:860px)').matches) openSidebar(); E.search.focus(); }
+      return;
+    }
     if (e.key === 'Escape') {
       if (!E.lightbox.hidden) { closeLightbox(); return; }
       if (!E.modelMenu.hidden || !E.ctx.hidden) { closeMenus(); return; }
-      if (E.settings.open) return;
+      if (E.settings.open || $('shareDlg').open) return;
       if (!E.preview.hidden) { closePreview(); return; }
       if (E.app.classList.contains('sb-open')) { closeSidebar(); return; }
       if (S.abort) { stop(); return; }
