@@ -134,6 +134,12 @@ const tokenFile = process.env.CF_TOKEN_FILE || 'C:\\antigravity\\quant-os\\.secr
 const token = (process.env.CF_API_TOKEN || (existsSync(tokenFile) ? readFileSync(tokenFile, 'utf8') : '')).trim();
 if (!token) { console.error('No Cloudflare API token found.'); process.exit(1); }
 
+// Admin allowlist for /admin and /api/admin (comma-separated emails). Kept out of the repo:
+// read from $ADMIN_EMAILS or the local secrets file. Unset means nobody is admin.
+const adminFile = process.env.ADMIN_EMAILS_FILE || 'C:\\antigravity\\quant-os\\.secrets\\quanti-admin-emails.txt';
+const adminEmails = (process.env.ADMIN_EMAILS || (existsSync(adminFile) ? readFileSync(adminFile, 'utf8') : '')).trim();
+if (!adminEmails) console.warn('ADMIN_EMAILS not set: /admin will be unavailable to everyone.');
+
 const API = `https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/workers/scripts/${SCRIPT}`;
 const metadata = {
   main_module: 'worker.js',
@@ -144,6 +150,7 @@ const metadata = {
     { type: 'd1', name: 'DB', id: '2d00a90f-a3c3-44b9-8ef2-775439e7b05d' },
     { type: 'r2_bucket', name: 'MEDIA', bucket_name: 'quanti-media' },
     { type: 'plain_text', name: 'QUANTMAIL_API', text: 'https://api.quantmail.in' },
+    ...(adminEmails ? [{ type: 'secret_text', name: 'ADMIN_EMAILS', text: adminEmails }] : []),
   ],
 };
 const form = new FormData();
