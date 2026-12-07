@@ -34,7 +34,7 @@
     app: $('app'), sidebar: $('sidebar'), backdrop: $('backdrop'), convList: $('convList'), search: $('search'),
     projList: $('projList'), emptyProj: $('emptyProj'),
     avatar: $('avatar'), userName: $('userName'), modelBtn: $('modelBtn'), modelName: $('modelName'), modelMenu: $('modelMenu'),
-    thread: $('thread'), empty: $('empty'), greet: $('greet'), messages: $('messages'), jump: $('jump'),
+    main: $('main'), thread: $('thread'), empty: $('empty'), greet: $('greet'), messages: $('messages'), jump: $('jump'),
     input: $('input'), sendBtn: $('sendBtn'), attachBtn: $('attachBtn'), fileInput: $('fileInput'), thinkBtn: $('thinkBtn'),
     imageBtn: $('imageBtn'), micBtn: $('micBtn'), pending: $('pending'), editBanner: $('editBanner'), dropZone: $('dropZone'),
     ctx: $('ctxMenu'), settings: $('settings'), preview: $('preview'), pvFrame: $('pvFrame'),
@@ -85,7 +85,10 @@
     return S.models.find((m) => m.key === k || m.key === bare) || null;
   }
   function modelLabel(k) { if (k === 'image') return 'Image'; const m = modelByKey(k); return m ? m.name : ''; }
-  function firstName() { const n = (S.user && (S.user.displayName || S.user.handle)) || ''; return n.split(/\s+/)[0] || ''; }
+  function firstName() {
+    const n = ((S.user && (S.user.displayName || S.user.handle)) || '').split(/\s+/)[0] || '';
+    return n ? n.charAt(0).toUpperCase() + n.slice(1) : '';
+  }
   async function copyText(text, btn) {
     let ok = false;
     try { await navigator.clipboard.writeText(text); ok = true; } catch {
@@ -152,7 +155,7 @@
     const root = document.documentElement;
     if (t === 'light' || t === 'dark') root.setAttribute('data-theme', t); else root.removeAttribute('data-theme');
     const dark = t === 'dark' || (t !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
-    $('themeColor').setAttribute('content', dark ? '#0b0d12' : '#ffffff');
+    $('themeColor').setAttribute('content', dark ? '#212121' : '#ffffff');
   }
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme(lsGet('quanty.theme') || 'system'));
   applyTheme(lsGet('quanty.theme') || 'system');
@@ -328,6 +331,7 @@
     renderConvs();
   }
 
+  // Pinned, Today, Yesterday, Previous 7 days, Previous 30 days, then one group per month ("March 2026").
   function groupOf(c) {
     if (c.pinned) return 'Pinned';
     const d0 = new Date(); d0.setHours(0, 0, 0, 0);
@@ -336,7 +340,8 @@
     if (t >= d0.getTime() - 86400000) return 'Yesterday';
     if (t >= d0.getTime() - 6 * 86400000) return 'Previous 7 days';
     if (t >= d0.getTime() - 29 * 86400000) return 'Previous 30 days';
-    return 'Older';
+    if (!t) return 'Older';
+    return new Date(t).toLocaleDateString('en', { month: 'long', year: 'numeric' });
   }
 
   function renderConvs() {
@@ -504,6 +509,30 @@
   $('sbOpen').addEventListener('click', openSidebar);
   $('sbClose').addEventListener('click', closeSidebar);
   E.backdrop.addEventListener('click', closeSidebar);
+
+  // Desktop: the sidebar collapses to an icon rail; the choice is kept in quanty.sidebar.
+  // Mobile (<=860px) keeps the off-canvas drawer above; .sb-collapsed has no effect there.
+  const desktopMQ = matchMedia('(min-width:861px)');
+  const sbToggle = $('sbToggle');
+  function setCollapsed(on, persist = true) {
+    E.app.classList.toggle('sb-collapsed', on);
+    sbToggle.setAttribute('aria-expanded', String(!on));
+    if (persist) lsSet('quanty.sidebar', on ? 'collapsed' : 'expanded');
+    const a = document.activeElement;
+    if (on && a && E.sidebar.contains(a) && !a.getClientRects().length) sbToggle.focus();
+  }
+  function toggleSidebar() {
+    if (desktopMQ.matches) setCollapsed(!E.app.classList.contains('sb-collapsed'));
+    else if (E.app.classList.contains('sb-open')) closeSidebar();
+    else openSidebar();
+  }
+  function focusSearch() {
+    if (desktopMQ.matches) { if (E.app.classList.contains('sb-collapsed')) setCollapsed(false); } else openSidebar();
+    E.search.focus();
+  }
+  sbToggle.addEventListener('click', toggleSidebar);
+  $('railSearch').addEventListener('click', focusSearch);
+  setCollapsed(lsGet('quanty.sidebar') === 'collapsed', false);
   $('newChat').addEventListener('click', () => newChat());
   $('newChatTop').addEventListener('click', () => newChat());
   $('brand').addEventListener('click', (e) => { e.preventDefault(); newChat(); });
@@ -963,6 +992,8 @@
     box.textContent = '';
     const empty = !S.messages.length && !S.loading;
     E.empty.hidden = !empty;
+    // Home mode: composer sits near the vertical centre with the suggestion pills under it.
+    E.main.classList.toggle('is-home', empty);
     if (empty) E.greet.textContent = greeting();
     const inProj = empty && S.projId && S.projects.find((p) => p.id === S.projId);
     E.emptyProj.hidden = !inProj;
@@ -1422,6 +1453,7 @@
   }
 
   // ---------- empty-state suggestions ----------
+  // A pill fills the composer so the user can edit the prompt; it never sends on its own.
   for (const b of document.querySelectorAll('.sg')) {
     b.addEventListener('click', () => {
       if (S.busy) return;
@@ -1429,7 +1461,9 @@
       E.input.value = b.dataset.prompt || '';
       autosize();
       updateSend();
-      send();
+      E.input.focus();
+      const end = E.input.value.length;
+      E.input.setSelectionRange(end, end);
     });
   }
 
@@ -1840,10 +1874,11 @@
   document.addEventListener('keydown', (e) => {
     const mod = e.ctrlKey || e.metaKey;
     if (mod && e.shiftKey && (e.key === 'O' || e.key === 'o')) { e.preventDefault(); if (S.user) newChat(); return; }
+    if (mod && e.shiftKey && (e.key === 'S' || e.key === 's')) { e.preventDefault(); if (S.user) toggleSidebar(); return; }
     if (mod && !e.shiftKey && (e.key === 'k' || e.key === 'K')) {
       e.preventDefault();
-      // The backdrop only belongs to the mobile drawer; on desktop the sidebar is always visible.
-      if (S.user) { if (matchMedia('(max-width:860px)').matches) openSidebar(); E.search.focus(); }
+      // Mobile opens the drawer; desktop expands a collapsed rail first, then focuses search.
+      if (S.user) focusSearch();
       return;
     }
     if (e.key === 'Escape') {
