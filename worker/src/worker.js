@@ -1336,6 +1336,84 @@ async function v1Chat(req, env, ctx, user, base) {
   });
 }
 
+// ---------- admin ----------
+// Admins are listed by email in ADMIN_EMAILS (comma-separated, case-insensitive). Unset/empty means no admins.
+// Every admin route answers non-admins (including anonymous callers) with the ordinary 404.
+function isAdmin(env, user) {
+  if (!user || typeof user.email !== 'string') return false;
+  const email = user.email.trim().toLowerCase();
+  if (!email) return false;
+  return String(env.ADMIN_EMAILS || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean).includes(email);
+}
+const plainNotFound = () => new Response('Not found', { status: 404, headers: securityHeaders({ 'content-type': 'text/plain; charset=utf-8' }) });
+// /admin.html is never served directly; the page lives at /admin only.
+const ADMIN_PAGES = new Map([['/admin', '/admin.html'], ['/admin.html', null], ['/admin.js', '/admin.js'], ['/admin.css', '/admin.css']]);
+const ADMIN_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+async function adminPage(req, env, path) {
+  const asset = ADMIN_PAGES.get(path);
+  if (!asset || !isAdmin(env, await getUser(req, env))) return plainNotFound();
+  const a = __ASSETS[asset];
+  if (!a) return plainNotFound();
+  return new Response(a.b, {
+    headers: securityHeaders({
+      'content-type': a.t,
+      'content-security-policy': ADMIN_CSP,
+      'x-frame-options': 'DENY',
+      'x-robots-tag': 'noindex, nofollow',
+      'referrer-policy': 'no-referrer',
+      'cache-control': 'no-store, no-transform',
+    }),
+  });
+}
+
+async function adminApi(req, env, path, method) {
+  if (!isAdmin(env, await getUser(req, env))) return fail(404, 'NOT_FOUND', 'Not found');
+  if (path === '/api/admin/stats' && method === 'GET') return adminStats(env);
+  return fail(404, 'NOT_FOUND', 'Not found');
+}
+
+// Aggregates only: no emails, names, ids or message content leave this function.
+// "Active" = sent a chat message or signed in within the window.
+const DAY_MS = 86400000;
+async function adminStats(env) {
+  const t = now();
+  const d1 = t - DAY_MS, d7 = t - 7 * DAY_MS;
+  const active = (p) => `(SELECT COUNT(*) FROM (
+      SELECT c.user_id FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE m.created_at >= ${p} AND m.role = 'user'
+      UNION SELECT user_id FROM sessions WHERE created_at >= ${p}))`;
+  const r = await env.DB.prepare(`SELECT
+      (SELECT COUNT(*) FROM users) AS users_total,
+      (SELECT COUNT(*) FROM users WHERE created_at >= ?1) AS users_24h,
+      (SELECT COUNT(*) FROM users WHERE created_at >= ?2) AS users_7d,
+      ${active('?1')} AS active_24h,
+      ${active('?2')} AS active_7d,
+      (SELECT COUNT(*) FROM conversations) AS conversations_total,
+      (SELECT COUNT(*) FROM messages) AS messages_total,
+      (SELECT COUNT(*) FROM messages WHERE created_at >= ?1) AS messages_24h,
+      (SELECT COUNT(*) FROM api_keys WHERE revoked_at IS NULL) AS keys_active,
+      (SELECT COUNT(*) FROM api_keys) AS keys_total,
+      (SELECT COUNT(*) FROM shares WHERE revoked_at IS NULL) AS shares_active,
+      (SELECT COUNT(*) FROM shares) AS shares_total`).bind(d1, d7).first();
+  // Per-day message counts for the last 14 UTC days, today included, oldest first.
+  const day0 = Math.floor(t / DAY_MS) - 13;
+  const { results } = await env.DB.prepare('SELECT created_at / 86400000 AS d, COUNT(*) AS n FROM messages WHERE created_at >= ?1 GROUP BY d')
+    .bind(day0 * DAY_MS).all();
+  const byDay = new Map(results.map((x) => [Number(x.d), Number(x.n)]));
+  const perDay = [];
+  for (let d = day0; d < day0 + 14; d++) perDay.push({ date: new Date(d * DAY_MS).toISOString().slice(0, 10), messages: byDay.get(d) || 0 });
+  const n = (k) => Number(r[k]) || 0;
+  return json({
+    generatedAt: new Date(t).toISOString(),
+    users: { total: n('users_total'), new24h: n('users_24h'), new7d: n('users_7d'), active24h: n('active_24h'), active7d: n('active_7d') },
+    conversations: { total: n('conversations_total') },
+    messages: { total: n('messages_total'), last24h: n('messages_24h') },
+    apiKeys: { active: n('keys_active'), total: n('keys_total') },
+    shares: { active: n('shares_active'), total: n('shares_total') },
+    messagesPerDay: perDay,
+  }, 200, { 'x-robots-tag': 'noindex, nofollow' });
+}
+
 // ---------- router ----------
 async function handle(req, env, ctx) {
   const url = new URL(req.url);
@@ -1347,6 +1425,7 @@ async function handle(req, env, ctx) {
 
   if (!path.startsWith('/api/') && !path.startsWith('/media/')) {
     if (method !== 'GET' && method !== 'HEAD') return fail(405, 'METHOD', 'Method not allowed');
+    if (ADMIN_PAGES.has(path)) return adminPage(req, env, path);
     if (path === '/sandbox') return serveAsset(req, '/sandbox.html', url);
     const sm = path.match(/^\/s\/([^/]{1,64})$/);
     if (sm) return sharePage(env, sm[1]);
@@ -1355,8 +1434,12 @@ async function handle(req, env, ctx) {
       if (r) return r;
     }
     if (path === '/' || path.startsWith('/c/') || path === '/index.html') return serveAsset(req, '/index.html', url);
-    return new Response('Not found', { status: 404, headers: securityHeaders({ 'content-type': 'text/plain; charset=utf-8' }) });
+    return plainNotFound();
   }
+
+  // Before the CSRF and 401 checks so every method from a non-admin, signed in or not, gets the same 404.
+  // Admin routes are GET-only and never mutate, so skipping the CSRF header check here is safe.
+  if (path === '/api/admin' || path.startsWith('/api/admin/')) return adminApi(req, env, path, method);
 
   if (method !== 'GET' && method !== 'HEAD') {
     if (req.headers.get('x-quanti') !== '1') return fail(403, 'CSRF', 'Forbidden');
