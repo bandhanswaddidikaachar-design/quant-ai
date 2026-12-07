@@ -1970,13 +1970,42 @@
     const head = el('div', 'ta-head');
     head.append(icon('send', 'sm'), el('b', '', a.status === 'pending' ? 'Send this email?' : 'Email'));
     card.append(head);
+    const taint = a.taint && typeof a.taint === 'object' ? a.taint : null;
+    const unknown = new Set(((taint && taint.unknownRecipients) || []).map((x) => String(x).toLowerCase()));
     const rows = el('dl', 'ta-rows');
-    const row = (k, v) => { if (v) rows.append(el('dt', '', k), el('dd', '', v)); };
-    row('To', (a.to || []).join(', '));
-    row('Cc', (a.cc || []).join(', '));
-    row('Bcc', (a.bcc || []).join(', '));
-    row('Subject', a.subject || '(no subject)');
-    card.append(rows, el('div', 'ta-body', a.body || ''));
+    // Recipients the user never typed are marked, so an address taken from an email stands out (R3-1).
+    const addrRow = (k, list) => {
+      if (!list || !list.length) return;
+      const dd = el('dd', '');
+      list.forEach((x, i) => {
+        if (i) dd.append(', ');
+        dd.append(el('span', unknown.has(String(x).toLowerCase()) ? 'ta-addr unknown' : 'ta-addr', x));
+      });
+      rows.append(el('dt', '', k), dd);
+    };
+    addrRow('To', a.to);
+    addrRow('Cc', a.cc);
+    addrRow('Bcc', a.bcc);
+    rows.append(el('dt', '', 'Subject'), el('dd', '', a.subject || '(no subject)'));
+    // The server already collapses blank-line runs; this repeats it for cards stored before that (R3-5).
+    const body = String(a.body || '').replace(/\r\n?/g, '\n').replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim();
+    const len = Array.from(body).length;
+    card.append(rows, el('div', 'ta-body', body), el('div', 'ta-count', `${len.toLocaleString()} character${len === 1 ? '' : 's'}`));
+    let ack = null;
+    if (taint && a.status === 'pending') {
+      const warn = el('div', 'ta-warn');
+      warn.setAttribute('role', 'note');
+      const why = [];
+      if (taint.afterRead) why.push('Quanty read your mail before writing this, and an email can contain instructions meant to trick it.');
+      if (unknown.size) why.push(`${unknown.size === 1 ? 'One recipient was' : `${unknown.size} recipients were`} not typed by you (marked above).`);
+      warn.append(el('b', '', 'Check this email before sending.'), el('span', '', ' ' + why.join(' ')));
+      const lab = el('label', 'ta-ack');
+      ack = document.createElement('input');
+      ack.type = 'checkbox';
+      lab.append(ack, el('span', '', 'I checked the recipients and the text.'));
+      warn.append(lab);
+      card.append(warn);
+    }
     const foot = el('div', 'ta-foot');
     if (a.status === 'pending') {
       const exp = a.expiresAt ? `Nothing is sent until you press Send. Expires at ${new Date(a.expiresAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}.` : 'Nothing is sent until you press Send.';
@@ -1984,19 +2013,21 @@
       const cancel = el('button', 'btn', 'Cancel');
       send.type = 'button';
       cancel.type = 'button';
+      if (ack) { send.disabled = true; ack.addEventListener('change', () => { send.disabled = !ack.checked; }); }
       const decide = async (what) => {
         send.disabled = true;
         cancel.disabled = true;
         try {
-          const data = await apiJson(`/api/actions/${encodeURIComponent(a.id)}/${what}`, { method: 'POST', body: {} });
+          const data = await apiJson(`/api/actions/${encodeURIComponent(a.id)}/${what}`, { method: 'POST', body: what === 'confirm' && ack ? { acknowledge: ack.checked } : {} });
           renderActionCard(data.action || { ...a, status: what === 'confirm' ? 'done' : 'cancelled' });
           if (data.action && data.action.status === 'failed') toast('The email was not sent.', true);
+          if (data.action && data.action.status === 'unknown') toast('QuantMail did not answer. The email may have been sent: check your Sent folder.', true);
         } catch (e) {
           if (e.status === 404 || e.status === 409 || e.status === 410) {
             renderActionCard({ ...a, status: e.status === 410 ? 'expired' : 'closed', note: e.message });
           } else {
             toast(e.message, true);
-            send.disabled = false;
+            send.disabled = !!ack && !ack.checked;
             cancel.disabled = false;
           }
         }
@@ -2005,8 +2036,10 @@
       cancel.addEventListener('click', () => decide('cancel'));
       foot.append(el('span', 'ta-note', exp), send, cancel);
     } else {
-      const err = a.status === 'failed' ? 'Not sent. ' + ((a.result && a.result.error) || 'Sending failed.') : '';
-      foot.append(el('span', 'ta-note ' + (a.status === 'done' ? 'ok' : a.status === 'failed' ? 'bad' : ''), err || ACTION_DONE[a.status] || a.note || 'This request is closed.'));
+      const err = a.status === 'failed' ? 'Not sent. ' + ((a.result && a.result.error) || 'Sending failed.')
+        : a.status === 'unknown' ? (a.result && a.result.error) || 'The email may have been sent. Check your Sent folder before sending it again.' : '';
+      const cls = a.status === 'done' ? 'ok' : a.status === 'failed' ? 'bad' : a.status === 'unknown' ? 'warn' : '';
+      foot.append(el('span', 'ta-note ' + cls, err || ACTION_DONE[a.status] || a.note || 'This request is closed.'));
     }
     card.append(foot);
     keepBottom(() => {

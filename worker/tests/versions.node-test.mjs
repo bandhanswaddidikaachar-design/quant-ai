@@ -276,6 +276,32 @@ test('feedback: daily limit and removal with the chat', async () => {
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM messages WHERE feedback IS NOT NULL').get().n, 0);
 });
 
+test('feedback (qa-r3): invisible, bidi and separator characters are stripped from the reason', async () => {
+  const { env, conv } = setup();
+  conv('c1', 'uA');
+  await chat(env, { content: 'zebra' });
+  const [, a] = await visible(env);
+  let r = await rate(env, a.id, { value: -1, reason: '\ufeffWrong\u202e date\u200b\u2028here\u2029\u2066x\u2069 \u00ad' });
+  assert.equal(r.data.feedbackReason, 'Wrong date here x');
+  r = await rate(env, a.id, { value: -1, reason: 'family \u{1F468}\u200d\u{1F469} ok\u200d' });
+  assert.equal(r.data.feedbackReason, 'family \u{1F468}\u200d\u{1F469} ok', 'ZWJ inside an emoji stays, a stray one goes');
+  r = await rate(env, a.id, { value: -1, reason: '\u200b\u202e\u2028 ' });
+  assert.equal(r.data.feedbackReason, null, 'only invisible characters is no reason');
+});
+
+test('feedback (qa-r3): a hidden version cannot be rated and does not use the quota', async () => {
+  const { env, db, conv } = setup();
+  conv('c1', 'uA');
+  await chat(env, { content: 'zebra' });
+  const [, a] = await visible(env);
+  db.prepare('UPDATE messages SET hidden = 1 WHERE id = ?').run(a.id);
+  const r = await rate(env, a.id, { value: -1, reason: 'stale tab' });
+  assert.equal(r.status, 409);
+  assert.equal(r.data.error.code, 'HIDDEN_VERSION');
+  assert.equal(db.prepare('SELECT feedback FROM messages WHERE id = ?').get(a.id).feedback, null);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM counters WHERE k LIKE '%:feedback'").get().n, 0);
+});
+
 // ---------- review (qa-r2) ----------
 // Hold the first model call until release(), so a second request can run while the first is generating.
 function gateFirstCall(env, outcome) {

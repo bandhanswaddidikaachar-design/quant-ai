@@ -287,23 +287,32 @@ async function visibleMessages(env, id) {
 
 // ---------- feedback (W7) ----------
 const FEEDBACK_DAILY = 500;
+// Strips control, format and line/paragraph separator characters (bidi overrides, zero-width spaces, BOM).
+// ZWJ/ZWNJ stay only between two non-ASCII letters, where scripts and emoji need them.
+function cleanReason(s) {
+  const t = String(s).replace(/\r\n?|[\t\n\v\f\u2028\u2029]/g, ' ')
+    .replace(/[\u200c\u200d]/g, (c, i, all) => (/[^\x00-\x7f\s]/u.test(all[i - 1] || '') && /[^\x00-\x7f\s]/u.test(all[i + 1] || '') ? c : ''))
+    .replace(/(?![\u200c\u200d])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\ufeff]/gu, '')
+    .replace(/\s+/g, ' ').trim();
+  return Array.from(t).slice(0, 500).join('') || null;
+}
 // PUT /api/messages/:id/feedback { value: 1 | -1 | 0, reason? }. 0 (or null) clears it.
 async function putFeedback(req, env, user, mid) {
   const b = await readJson(req, 4000);
   const v = b.value === 1 || b.value === -1 ? b.value : b.value === 0 || b.value === null ? null : undefined;
   if (v === undefined) return fail(400, 'BAD_REQUEST', 'value must be 1, -1 or 0.');
   if (b.reason != null && typeof b.reason !== 'string') return fail(400, 'BAD_REQUEST', 'reason must be text.');
-  const m = await env.DB.prepare('SELECT m.id, m.role, m.feedback_reason FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE m.id = ?1 AND c.user_id = ?2')
+  const m = await env.DB.prepare('SELECT m.id, m.role, m.hidden, m.feedback_reason FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE m.id = ?1 AND c.user_id = ?2')
     .bind(mid, user.id).first();
   if (!m) return fail(404, 'NOT_FOUND', 'Message not found');
   if (m.role !== 'assistant') return fail(400, 'NOT_ASSISTANT', 'Only Quanty replies can be rated.');
+  // Another tab may have switched versions: a hidden reply is not the one on screen any more.
+  if (m.hidden) return fail(409, 'HIDDEN_VERSION', 'This reply is no longer the visible version. Reload the chat to rate the one shown.');
   if ((await bump(env, `u:${user.id}:${today()}:feedback`, 1, DAY_TTL)) > FEEDBACK_DAILY) return fail(429, 'DAILY_LIMIT', 'You have reached today\'s feedback limit.');
   // A reason only goes with thumbs down. Sending -1 again without a reason keeps the one already given.
   let reason = null;
   if (v === -1) {
-    reason = typeof b.reason === 'string'
-      ? b.reason.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').replace(/[ \t]+/g, ' ').trim().slice(0, 500) || null
-      : m.feedback_reason || null;
+    reason = typeof b.reason === 'string' ? cleanReason(b.reason) : m.feedback_reason || null;
   }
   await env.DB.prepare('UPDATE messages SET feedback = ?1, feedback_reason = ?2, feedback_at = ?3 WHERE id = ?4').bind(v, reason, v == null ? null : now(), m.id).run();
   return json({ feedback: v, feedbackReason: reason });
@@ -949,7 +958,7 @@ async function chat(req, env, ctx, user) {
     }
     // Connector tools (slice B): non-streaming loop when the model supports tools and QuantMail is connected.
     // If it fails before any tool ran, fall through to the normal streaming path.
-    let handled = false;
+    let handled = false, loopNeurons = 0;
     if (!hasImage && v1ToolCapable(env, model)) {
       let canTools = false;
       try { canTools = await tools.toolsAvailable(env, user.id); } catch (e) {
@@ -969,6 +978,9 @@ async function chat(req, env, ctx, user) {
             send,
             ctx: {
               env, userId: user.id, conversationId: conv.id, send,
+              // R3-1: recipients the user typed in this conversation are trusted; others need review.
+              userText: rows.filter((r) => r.role === 'user').map((r) => String(r.content || '')).join('\n'),
+              userEmail: typeof user.email === 'string' ? user.email : '',
               dailyLimit: lim(env, 'TOOL_CALLS_DAY', 50),
               countCall: async () => { ran++; return bump(env, `${uk}:tools`, 1, DAY_TTL); },
             },
@@ -982,6 +994,8 @@ async function chat(req, env, ctx, user) {
           else errMsg = 'Quanty could not finish this reply. Try again or switch model.';
         } catch (e) {
           console.error('tool loop failed', String(e && e.message || e).slice(0, 300));
+          // R3-3: rounds that ran before the failure still cost compute; bill them.
+          if (e && e.partial && Number.isFinite(e.partial.neurons)) loopNeurons = e.partial.neurons;
           if (ran > 0) { handled = true; errMsg = 'Quanty could not finish this reply. Try again or switch model.'; }
         }
       }
@@ -1061,11 +1075,16 @@ async function chat(req, env, ctx, user) {
         await env.DB.prepare(RESTORE_REPLY_SQL).bind(hiddenAsst).run();
       }
       await env.DB.prepare('UPDATE conversations SET updated_at = ?1, model = ?2 WHERE id = ?3').bind(t1, model.key, conv.id).run();
-      const neurons = usage && typeof usage.neurons === 'number' ? Math.ceil(usage.neurons) : Math.ceil((contentOut.length + reasoning.length) / 8) + 1;
+    } catch (e) {
+      console.error('save failed', String(e && e.message || e).slice(0, 300));
+    }
+    // R3-3: billing is separate from the save, so a failed save still counts the compute that ran.
+    try {
+      const neurons = loopNeurons + (usage && typeof usage.neurons === 'number' ? Math.ceil(usage.neurons) : Math.ceil((contentOut.length + reasoning.length) / 8) + 1);
       await bump(env, `${uk}:neurons`, neurons, DAY_TTL);
       await bump(env, `g:${d}:neurons`, neurons, DAY_TTL);
     } catch (e) {
-      console.error('save failed', String(e && e.message || e).slice(0, 300));
+      console.error('billing failed', String(e && e.message || e).slice(0, 300));
     }
     if (assistantId) await send({ t: 'done', messageId: assistantId, model: model.key, ms: now() - t0, stopped: clientGone, tokens: usage ? usage.completion_tokens : null });
     if (errMsg) await send({ t: 'err', v: errMsg });
@@ -2154,8 +2173,10 @@ async function handle(req, env, ctx) {
   const acm = path.match(/^\/api\/actions\/([A-Za-z0-9_]{1,40})\/(confirm|cancel)$/);
   if (acm && method === 'POST') {
     if (!tools.ACTION_ID_RE.test(acm[1])) return fail(404, 'NOT_FOUND', 'Action not found.');
+    // The body is optional: { acknowledge: true } confirms a send the card flagged for review (R3-1).
+    const cb = acm[2] === 'confirm' && (req.headers.get('content-type') || '').toLowerCase().startsWith('application/json') ? await readJson(req, 1000) : {};
     const action = acm[2] === 'confirm'
-      ? await tools.confirmAction({ env, userId: user.id }, acm[1])
+      ? await tools.confirmAction({ env, userId: user.id }, acm[1], { acknowledge: cb.acknowledge === true })
       : await tools.cancelAction(env, user.id, acm[1]);
     return json({ action });
   }

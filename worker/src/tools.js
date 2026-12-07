@@ -95,6 +95,9 @@ function listArg(v, name, required = false) {
   if (required && !out.length) throw bad(`${name} needs at least one address`);
   return out;
 }
+// R3-5: runs of blank lines collapse to one, so text cannot hide below a screen of empty lines on the
+// confirmation card. The card shows, and QuantMail receives, this normalized body.
+export const normBody = (s) => String(s).replace(/\r\n?|[\u2028\u2029]/g, '\n').replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').replace(/^\n+|\s+$/g, '');
 function mailArgs(a, withThread) {
   const subject = strArg(a.subject, 'subject', 300, true);
   if (/[\r\n]/.test(subject)) throw bad('subject must be one line');
@@ -104,8 +107,9 @@ function mailArgs(a, withThread) {
     cc: listArg(a.cc, 'cc'),
     bcc: listArg(a.bcc, 'bcc'),
     subject,
-    body: strArg(a.body, 'body', 20000, true),
+    body: normBody(strArg(a.body, 'body', 20000, true)),
   };
+  if (!o.body) throw bad('body is required');
   if (o.to.length + o.cc.length + o.bcc.length > MAX_RECIPIENTS) throw bad(`At most ${MAX_RECIPIENTS} recipients in total`);
   if (withThread) {
     const t = strArg(a.threadId ?? a.thread_id, 'threadId', 200);
@@ -151,19 +155,21 @@ async function markInvalid(env, userId) {
 
 // The key goes only in Authorization. ownerId is never sent (QuantMail derives it from the key) and
 // x-quant-mcp-caller is never sent. Redirects are not followed so the key cannot leave api.quantmail.in.
-async function qmFetch(ctx, key, method, path, body) {
+async function qmFetch(ctx, key, method, path, body, extraHeaders = {}) {
   const doFetch = ctx.fetch || ((u, i) => globalThis.fetch(u, i));
   let r;
   try {
     r = await doFetch(qmBase(ctx.env) + path, {
       method,
       redirect: 'manual',
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-      headers: { authorization: 'Bearer ' + key, accept: 'application/json', ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
+      signal: AbortSignal.timeout(ctx.timeoutMs || FETCH_TIMEOUT_MS),
+      headers: { authorization: 'Bearer ' + key, accept: 'application/json', ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...extraHeaders },
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
   } catch (e) {
     if (e instanceof ToolError) throw e;
+    // A timeout means the request may have reached QuantMail; the caller decides what that means.
+    if (e && (e.name === 'TimeoutError' || e.name === 'AbortError')) throw new ToolError(504, 'QUANTMAIL_TIMEOUT', 'QuantMail did not answer in time.');
     throw new ToolError(502, 'QUANTMAIL_UNREACHABLE', 'QuantMail did not respond. Try again later.');
   }
   let data = null;
@@ -230,14 +236,34 @@ export function wrapResult(out) {
 }
 
 // ---------- pending actions ----------
+// R3-1: a send is tainted when mail was read earlier in the same turn (the text may come from an email,
+// i.e. a prompt injection) or when a recipient never appeared in the user's own typed messages. Stored
+// under args._taint (args are never forwarded as-is), shown on the card, and confirm then needs { acknowledge: true }.
+// True when addr appears in text as a whole address, so a@x.co does not match inside ba@x.com or a@x.com.
+function mentions(text, addr) {
+  for (let i = text.indexOf(addr); i >= 0; i = text.indexOf(addr, i + 1)) {
+    const before = i ? text[i - 1] : '', after = text[i + addr.length] || '';
+    if (!/[a-z0-9._%+-]/.test(before) && !/[a-z0-9-]/.test(after) && !(after === '.' && /[a-z0-9]/.test(text[i + addr.length + 1] || ''))) return true;
+  }
+  return false;
+}
+function taintOf(ctx, args) {
+  const typed = String(ctx.userText || '').toLowerCase();
+  const own = String(ctx.userEmail || '').toLowerCase();
+  const unknown = [...args.to, ...args.cc, ...args.bcc].filter((x) => { const l = x.toLowerCase(); return l !== own && !mentions(typed, l); });
+  const afterRead = !!ctx.readMail;
+  return afterRead || unknown.length ? { afterRead, unknownRecipients: unknown.slice(0, MAX_RECIPIENTS) } : null;
+}
 function publicAction(row) {
   let args = {}, result = null;
   try { args = JSON.parse(row.args) || {}; } catch { args = {}; }
   try { result = row.result ? JSON.parse(row.result) : null; } catch { result = null; }
+  const t = args._taint && typeof args._taint === 'object' ? args._taint : null;
   return {
     id: row.id, connector: row.connector, tool: row.tool, summary: row.summary, status: row.status,
     conversationId: row.conversation_id,
     to: args.to || [], cc: args.cc || [], bcc: args.bcc || [], subject: args.subject || '', body: args.body || '',
+    taint: t ? { afterRead: !!t.afterRead, unknownRecipients: Array.isArray(t.unknownRecipients) ? t.unknownRecipients : [] } : null,
     result, createdAt: row.created_at, expiresAt: row.expires_at, decidedAt: row.decided_at ?? null,
   };
 }
@@ -252,8 +278,9 @@ function sendSummary(a) {
 async function proposeSend(ctx, args) {
   const id = 'ta_' + hex();
   const t = Date.now();
+  const taint = taintOf(ctx, args);
   const row = {
-    id, conversation_id: ctx.conversationId || null, connector: CONNECTOR, tool: 'quantmail_send', args: JSON.stringify(args),
+    id, conversation_id: ctx.conversationId || null, connector: CONNECTOR, tool: 'quantmail_send', args: JSON.stringify(taint ? { ...args, _taint: taint } : args),
     summary: sendSummary(args), status: 'pending', result: null, created_at: t, expires_at: t + ACTION_TTL_MS, decided_at: null,
   };
   await ctx.env.DB.prepare(`INSERT INTO tool_actions (id, user_id, conversation_id, connector, tool, args, summary, status, created_at, expires_at)
@@ -286,8 +313,14 @@ async function claim(env, userId, id, to) {
   throw new ToolError(409, 'ALREADY_DECIDED', `This request is already ${row.status}.`);
 }
 
-export async function confirmAction(ctx, id) {
+// opts.acknowledge must be true for a tainted action (R3-1); the check runs before the claim, so a
+// refused confirm leaves the action pending.
+export async function confirmAction(ctx, id, opts = {}) {
   const { env, userId } = ctx;
+  const pre = await getAction(env, userId, id);
+  if (pre && pre.status === 'pending' && pre.expires_at > Date.now() && publicAction(pre).taint && opts.acknowledge !== true) {
+    throw new ToolError(428, 'CONFIRM_REQUIRED', 'Check the recipients and the text, tick the box on the card, then press Send.');
+  }
   await claim(env, userId, id, 'running');
   const row = await getAction(env, userId, id);
   let status = 'done', result;
@@ -296,17 +329,24 @@ export async function confirmAction(ctx, id) {
     const key = await loadConnectorToken(env, userId, CONNECTOR);
     if (!key) throw new ToolError(409, 'NOT_CONNECTED', 'QuantMail is not connected.');
     // Only the stored arguments are sent; the client cannot change them at confirm time.
-    const data = await qmFetch(ctx, key, 'POST', '/v1/mail/send', { to: a.to, cc: a.cc, bcc: a.bcc, subject: a.subject, body: a.body });
+    // R3-2: the action id is the Idempotency-Key, so a retried request for the same action is one send.
+    const data = await qmFetch(ctx, key, 'POST', '/v1/mail/send', { to: a.to, cc: a.cc, bcc: a.bcc, subject: a.subject, body: a.body }, { 'idempotency-key': id });
     const m = data.message || data.email || data.result || {};
     result = { status: clip(data.status || m.status || 'sent', 40), id: clip(data.id ?? data.messageId ?? data.jobId ?? m.id ?? '', 100) };
     await touch(env, userId);
   } catch (e) {
-    status = 'failed';
-    result = { error: clip(e instanceof ConnectorError ? e.message : 'Sending failed.', 300) };
+    if (e instanceof ToolError && e.code === 'QUANTMAIL_TIMEOUT') {
+      // The request may have reached QuantMail: never report it as not sent.
+      status = 'unknown';
+      result = { maybeSent: true, error: 'QuantMail did not answer in time. The email may have been sent: check your Sent folder before sending it again.' };
+    } else {
+      status = 'failed';
+      result = { error: clip(e instanceof ConnectorError ? e.message : 'Sending failed.', 300) };
+    }
   }
   await env.DB.prepare('UPDATE tool_actions SET status = ?3, result = ?4, decided_at = ?5 WHERE id = ?1 AND user_id = ?2')
     .bind(id, userId, status, JSON.stringify(result), Date.now()).run();
-  await audit(env, userId, CONNECTOR, 'send', { tool: 'quantmail_send', status: status === 'done' ? 'ok' : 'error', detail: status === 'done' ? row.summary : result.error });
+  await audit(env, userId, CONNECTOR, 'send', { tool: 'quantmail_send', status: status === 'done' ? 'ok' : status === 'unknown' ? 'unknown' : 'error', detail: status === 'done' ? row.summary : result.error });
   return publicAction({ ...row, status, result: JSON.stringify(result) });
 }
 
@@ -333,6 +373,8 @@ export async function runTool(ctx, name, rawArgs) {
     const key = await loadConnectorToken(env, userId, CONNECTOR);
     if (!key) return { error: 'QuantMail is not connected. The user can connect it in Settings > Connectors.' };
     let out, detail = '';
+    // R3-1: anything after a mail read in this turn may follow text written by a stranger.
+    if (name === 'quantmail_search' || name === 'quantmail_read_thread') ctx.readMail = true;
     if (name === 'quantmail_search') {
       const p = new URLSearchParams({ limit: String(args.limit) });
       if (args.q) p.set('q', args.q);
@@ -402,10 +444,22 @@ export function parseResult(res) {
 
 // Non-streaming tool loop. Up to MAX_ROUNDS rounds may call tools; one more round without tools
 // forces a text answer. o: { aiRun(params), params, messages, send(evt), ctx (see runTool) }.
+// R3-3: if a round throws, the error carries .partial = { usage, neurons, toolCalls } for the rounds that
+// already ran, so the caller can still bill them.
 export async function runToolLoop(o) {
-  const messages = o.messages.slice();
   const usage = { prompt_tokens: 0, completion_tokens: 0 };
-  let reasoning = '', neurons = 0, offer = true, used = 0;
+  const st = { neurons: 0, used: 0 };
+  try {
+    return await toolLoop(o, usage, st);
+  } catch (e) {
+    if (e && typeof e === 'object') e.partial = { usage, neurons: st.neurons, toolCalls: st.used };
+    throw e;
+  }
+}
+
+async function toolLoop(o, usage, st) {
+  const messages = o.messages.slice();
+  let reasoning = '', offer = true;
   for (let round = 0; round <= MAX_ROUNDS; round++) {
     if (round === MAX_ROUNDS) offer = false;
     const params = { ...o.params, messages };
@@ -416,19 +470,19 @@ export async function runToolLoop(o) {
     if (u) { usage.prompt_tokens += u.prompt_tokens || 0; usage.completion_tokens += u.completion_tokens || 0; }
     const p = parseResult(res);
     reasoning += p.reasoning;
-    neurons += u && typeof u.neurons === 'number' ? Math.ceil(u.neurons)
+    st.neurons += u && typeof u.neurons === 'number' ? Math.ceil(u.neurons)
       : Math.ceil(promptChars / 32) + Math.ceil((p.content.length + p.reasoning.length + JSON.stringify(p.calls).length) / 8) + 1;
     const calls = offer ? p.calls.slice(0, MAX_CALLS_PER_ROUND) : [];
-    if (!calls.length) return { content: p.content, reasoning, usage, neurons, toolCalls: used };
+    if (!calls.length) return { content: p.content, reasoning, usage, neurons: st.neurons, toolCalls: st.used };
     messages.push({ role: 'assistant', content: p.content || '', tool_calls: calls.map((c) => ({ id: c.id, type: 'function', function: { name: c.name, arguments: JSON.stringify(c.args) } })) });
     for (const c of calls) {
       if (o.send) await o.send({ t: 'tool', name: c.name, state: 'running' });
       const out = TOOL_NAMES.has(c.name) ? await runTool(o.ctx, c.name, c.args) : { error: 'Unknown tool.' };
-      used++;
+      st.used++;
       if (out.limitReached) offer = false;
       if (o.send) await o.send({ t: 'tool', name: c.name, state: out.error ? 'error' : 'done' });
       messages.push({ role: 'tool', tool_call_id: c.id, content: wrapResult(out) });
     }
   }
-  return { content: '', reasoning, usage, neurons, toolCalls: used };
+  return { content: '', reasoning, usage, neurons: st.neurons, toolCalls: st.used };
 }

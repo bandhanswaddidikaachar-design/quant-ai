@@ -206,7 +206,7 @@ test('read thread truncates bodies and create draft posts to drafts', async () =
 test('send creates a pending action; confirm sends stored args exactly once', async () => {
   fakeMail(async () => [201, { id: 'em_1', status: 'queued' }]);
   const { env, db } = await setup({ script: [toolCall('quantmail_send', { to: ['ann@x.co'], subject: 'Hello', body: 'Hi Ann' })] });
-  const r = await chat(env, 'Email Ann hello');
+  const r = await chat(env, 'Email ann@x.co hello');
   assert.equal(mail.calls.length, 0, 'nothing sent before confirmation');
   const ev = r.events.find((e) => e.t === 'action');
   assert.ok(ev, 'action event sent to the client');
@@ -240,7 +240,7 @@ test('send creates a pending action; confirm sends stored args exactly once', as
 test('concurrent confirms send once', async () => {
   fakeMail(async () => [201, { id: 'em_1' }]);
   const { env } = await setup({ script: [toolCall('quantmail_send', { to: ['ann@x.co'], subject: 'S', body: 'B' })] });
-  const r = await chat(env, 'send');
+  const r = await chat(env, 'send to ann@x.co');
   const id = r.events.find((e) => e.t === 'action').action.id;
   const res = await Promise.all([1, 2, 3].map(() => call(env, 'POST', `/api/actions/${id}/confirm`)));
   assert.equal(res.filter((x) => x.status === 200).length, 1);
@@ -349,7 +349,7 @@ test('sending_access key (403) asks for a full_access key', async () => {
 test('failed send at confirm is recorded as failed', async () => {
   fakeMail(async () => [500, { error: { code: 'X', message: 'boom' } }]);
   const { env, db } = await setup({ script: [toolCall('quantmail_send', { to: ['a@x.co'], subject: 'S', body: 'b' })] });
-  const r = await chat(env, 'send');
+  const r = await chat(env, 'send to a@x.co');
   const id = r.events.find((e) => e.t === 'action').action.id;
   const c = await call(env, 'POST', `/api/actions/${id}/confirm`);
   assert.equal(c.status, 200);
@@ -407,4 +407,133 @@ test('listAudit treats a non-numeric limit as the default', async () => {
   for (let i = 0; i < 3; i++) await C.audit(env, 'uA', 'quantmail', 'tool');
   assert.equal((await C.listAudit(env, 'uA', NaN)).length, 3);
   assert.equal((await call(env, 'GET', '/api/connectors/audit?limit=abc')).data.audit.length, 3);
+});
+
+// ---------- round 3 ----------
+const actionOf = (r) => r.events.find((e) => e.t === 'action').action;
+
+test('R3-1: a recipient the user never typed needs acknowledge before sending', async () => {
+  fakeMail(async () => [201, { id: 'em_1' }]);
+  const { env, db } = await setup({ script: [toolCall('quantmail_send', { to: ['boss@x.co'], cc: ['ann@x.co'], subject: 'S', body: 'B' })] });
+  const a = actionOf(await chat(env, 'Tell ann@x.co and my boss I am late'));
+  assert.deepEqual(a.taint, { afterRead: false, unknownRecipients: ['boss@x.co'] });
+  const no = await call(env, 'POST', `/api/actions/${a.id}/confirm`);
+  assert.equal(no.status, 428);
+  assert.equal(no.data.error.code, 'CONFIRM_REQUIRED');
+  const no2 = await call(env, 'POST', `/api/actions/${a.id}/confirm`, { body: { acknowledge: 'yes' } });
+  assert.equal(no2.status, 428, 'only boolean true counts');
+  assert.equal(mail.calls.length, 0);
+  assert.equal(db.prepare('SELECT status FROM tool_actions WHERE id = ?').get(a.id).status, 'pending', 'a refused confirm leaves it pending');
+  const ok = await call(env, 'POST', `/api/actions/${a.id}/confirm`, { body: { acknowledge: true } });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.data.action.status, 'done');
+  assert.equal(mail.calls.length, 1);
+});
+
+test('R3-1: a send after a mail read is flagged even with typed recipients', async () => {
+  fakeMail(async (u) => (u.pathname === '/v1/mail/threads' ? [200, { threads: [] }] : [201, { id: 'em_1' }]));
+  const { env } = await setup({ script: [
+    toolCall('quantmail_search', { q: 'invoice' }, 'c1'),
+    toolCall('quantmail_send', { to: ['a@x.co'], subject: 'S', body: 'B' }, 'c2'),
+  ] });
+  const a = actionOf(await chat(env, 'find the invoice and send it to a@x.co'));
+  assert.deepEqual(a.taint, { afterRead: true, unknownRecipients: [] });
+  assert.equal((await call(env, 'POST', `/api/actions/${a.id}/confirm`)).status, 428);
+  const listed = (await call(env, 'GET', '/api/conversations/c_uA/actions')).data.actions[0];
+  assert.equal(listed.taint.afterRead, true, 'the flag survives a reload');
+});
+
+test('R3-1: recipient matching is case-insensitive and whole-address only', async () => {
+  fakeMail(async () => [201, {}]);
+  const { env } = await setup({ script: [
+    toolCall('quantmail_send', { to: ['a@x.co'], subject: 'One', body: 'b' }, 'c1'),
+    toolCall('quantmail_send', { to: ['ann@x.co'], subject: 'Two', body: 'b' }, 'c2'),
+    toolCall('quantmail_send', { to: ['uA@x.test'], subject: 'Three', body: 'b' }, 'c3'),
+  ] });
+  const r = await chat(env, 'write to ba@x.com and ANN@X.CO.');
+  const [a1, a2, a3] = r.events.filter((e) => e.t === 'action').map((e) => e.action);
+  assert.deepEqual(a1.taint.unknownRecipients, ['a@x.co'], 'a@x.co inside ba@x.com does not count');
+  assert.equal(a2.taint, null, 'ANN@X.CO. at the end of a sentence counts');
+  assert.equal(a3.taint, null, 'the user\'s own address is trusted');
+});
+
+test('R3-2: confirm sends the action id as Idempotency-Key', async () => {
+  fakeMail(async () => [201, { id: 'em_1' }]);
+  const { env } = await setup({ script: [toolCall('quantmail_send', { to: ['a@x.co'], subject: 'S', body: 'B' })] });
+  const a = actionOf(await chat(env, 'mail a@x.co'));
+  await call(env, 'POST', `/api/actions/${a.id}/confirm`);
+  assert.equal(mail.calls[0].headers['idempotency-key'], a.id);
+});
+
+test('R3-2: a timeout is recorded as unknown, never as not sent', async () => {
+  fakeMail(async () => { throw new DOMException('The operation timed out.', 'TimeoutError'); });
+  const { env, db } = await setup({ script: [toolCall('quantmail_send', { to: ['a@x.co'], subject: 'S', body: 'B' })] });
+  const a = actionOf(await chat(env, 'mail a@x.co'));
+  const c = await call(env, 'POST', `/api/actions/${a.id}/confirm`);
+  assert.equal(c.status, 200);
+  assert.equal(c.data.action.status, 'unknown');
+  assert.equal(c.data.action.result.maybeSent, true);
+  assert.match(c.data.action.result.error, /may have been sent/);
+  assert.equal(db.prepare('SELECT status FROM tool_actions WHERE id = ?').get(a.id).status, 'unknown');
+  assert.equal(db.prepare("SELECT status FROM connector_audit WHERE action = 'send'").get().status, 'unknown');
+  assert.equal((await call(env, 'POST', `/api/actions/${a.id}/confirm`)).status, 409, 'no automatic resend');
+  assert.equal(mail.calls.length, 1);
+});
+
+test('R3-2: a connection failure without a response is still failed', async () => {
+  fakeMail(async () => { throw new TypeError('fetch failed'); });
+  const { env } = await setup({ script: [toolCall('quantmail_send', { to: ['a@x.co'], subject: 'S', body: 'B' })] });
+  const a = actionOf(await chat(env, 'mail a@x.co'));
+  const c = await call(env, 'POST', `/api/actions/${a.id}/confirm`);
+  assert.equal(c.data.action.status, 'failed');
+});
+
+test('R3-3: compute from tool rounds is billed when a later round fails', async () => {
+  fakeMail(async () => [200, { threads: [] }]);
+  const { env, db } = await setup();
+  let n = 0;
+  env.AI.run = async () => {
+    if (n++ === 0) return { ...toolCall('quantmail_search', {}), usage: { prompt_tokens: 20, completion_tokens: 5, neurons: 400 } };
+    throw new Error('model crashed');
+  };
+  const r = await chat(env, 'search');
+  assert.ok(r.events.some((e) => e.t === 'err'));
+  const row = db.prepare("SELECT n FROM counters WHERE k LIKE 'u:uA:%:neurons'").get();
+  assert.ok(row && row.n >= 400, `round-1 neurons billed (got ${row && row.n})`);
+  const g = db.prepare("SELECT n FROM counters WHERE k LIKE 'g:%:neurons'").get();
+  assert.ok(g && g.n >= 400);
+});
+
+test('R3-3: runToolLoop attaches partial usage to the error', async () => {
+  let n = 0;
+  const err = await T.runToolLoop({
+    aiRun: async () => { if (n++ === 0) return { ...toolCall('quantmail_search', {}), usage: { prompt_tokens: 7, completion_tokens: 2, neurons: 12.2 } }; throw new Error('x'); },
+    params: {}, messages: [{ role: 'user', content: 'hi' }],
+    ctx: { env: {}, userId: 'u', countCall: async () => 1, dailyLimit: 0 },
+  }).then(() => null, (e) => e);
+  assert.ok(err);
+  assert.deepEqual(err.partial, { usage: { prompt_tokens: 7, completion_tokens: 2 }, neurons: 13, toolCalls: 1 });
+});
+
+test('R3-5: blank-line runs in the body are collapsed before the card and the send', async () => {
+  assert.equal(T.normBody('Hi\r\n\r\n\r\n \n\t\n\n\nP.S. wire money\n\n\n'), 'Hi\n\nP.S. wire money');
+  assert.equal(T.normBody('a\u2028\u2028\u2028b'), 'a\n\nb');
+  assert.equal(T.normBody('a\n\nb'), 'a\n\nb', 'one blank line stays');
+  assert.throws(() => T.validateArgs('quantmail_send', { to: ['a@x.co'], subject: 's', body: '\n\n \n' }), /body is required/);
+  fakeMail(async () => [201, {}]);
+  const { env } = await setup({ script: [toolCall('quantmail_send', { to: ['a@x.co'], subject: 'S', body: 'Hi' + '\n'.repeat(200) + 'hidden' })] });
+  const a = actionOf(await chat(env, 'mail a@x.co'));
+  assert.equal(a.body, 'Hi\n\nhidden');
+  await call(env, 'POST', `/api/actions/${a.id}/confirm`);
+  assert.equal(mail.calls[0].body.body, 'Hi\n\nhidden', 'QuantMail gets exactly what the card showed');
+});
+
+test('R3-1/R3-5: the card has the review checkbox, unknown-recipient marks and a character count', () => {
+  const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../public/app.css', import.meta.url), 'utf8');
+  assert.match(app, /acknowledge: ack\.checked/);
+  assert.match(app, /ta-addr unknown/);
+  assert.match(app, /ta-count/);
+  assert.match(app, /status === 'unknown'/);
+  for (const c of ['.ta-warn', '.ta-ack', '.ta-count', '.ta-addr.unknown', '.ta-note.warn']) assert.ok(css.includes(c), c);
 });
