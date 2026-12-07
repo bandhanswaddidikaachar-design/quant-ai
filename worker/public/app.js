@@ -1314,6 +1314,7 @@
     $('stAvatar').textContent = name.slice(0, 1);
     $('stName').textContent = name;
     $('stEmail').textContent = u.email || (u.handle ? u.handle + '@quantmail.in' : '');
+    $('stAcctEmail').textContent = $('stEmail').textContent.trim() || 'your email';
     st.theme.value = lsGet('quanti.theme') || 'system';
     st.model.textContent = '';
     for (const m of S.models) {
@@ -1511,6 +1512,25 @@
       newChat();
       toast(d.deleted === 1 ? '1 chat deleted' : `${d.deleted || 0} chats deleted`);
     } catch (err) { toast(err.message, true); clr.btn.disabled = clr.input.value.trim() !== 'DELETE'; }
+  });
+  // Must match accountEmail() in worker.js: trimmed, case-insensitive.
+  const acct = { input: $('stAcctConfirm'), btn: $('stAcctDelete') };
+  const acctEmail = () => { const u = S.user || {}; return String(u.email || (u.handle ? u.handle + '@quantmail.in' : '')).trim(); };
+  const acctMatch = () => !!acctEmail() && acct.input.value.trim().toLowerCase() === acctEmail().toLowerCase();
+  acct.input.addEventListener('input', () => { acct.btn.disabled = !acctMatch(); });
+  E.settings.addEventListener('close', () => { acct.input.value = ''; acct.btn.disabled = true; });
+  acct.btn.addEventListener('click', async () => {
+    if (!acctMatch()) return;
+    acct.btn.disabled = true;
+    try {
+      await apiJson('/api/account', { method: 'DELETE', body: { confirm: acct.input.value.trim() } });
+      E.settings.close();
+      S.user = null;
+      S.convs = [];
+      S.messages = [];
+      S.convId = null;
+      location.replace('/');
+    } catch (err) { toast(err.message, true); acct.btn.disabled = !acctMatch(); }
   });
 
   // ---------- shortcuts help ----------
