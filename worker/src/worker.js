@@ -1,6 +1,7 @@
 // Quanty v1: Cloudflare Worker (API + static PWA shell).
 // Bundled by scripts/deploy.mjs, which prepends `__ASSETS` and `__BUILD`.
 /* global __ASSETS, __BUILD */
+import * as connectors from './connectors.js';
 
 const SESSION_MS = 30 * 24 * 3600 * 1000;
 const COOKIE = '__Host-qs';
@@ -587,6 +588,9 @@ function userDeleteStatements(db, userId) {
   return [
     db.prepare('DELETE FROM shares WHERE user_id = ?1').bind(userId),
     db.prepare('DELETE FROM api_keys WHERE user_id = ?1').bind(userId),
+    db.prepare('DELETE FROM connector_tokens WHERE user_id = ?1').bind(userId),
+    db.prepare('DELETE FROM tool_actions WHERE user_id = ?1').bind(userId),
+    db.prepare('DELETE FROM connector_audit WHERE user_id = ?1').bind(userId),
     db.prepare('DELETE FROM memories WHERE user_id = ?1').bind(userId),
     db.prepare('DELETE FROM messages WHERE conversation_id IN (SELECT id FROM conversations WHERE user_id = ?1)').bind(userId),
     db.prepare('DELETE FROM conversations WHERE user_id = ?1').bind(userId),
@@ -1967,7 +1971,31 @@ async function handle(req, env, ctx) {
   if (path === '/api/keys' && method === 'POST') return createKey(req, env, user);
   const km = path.match(/^\/api\/keys\/(k_[a-f0-9]{24})$/);
   if (km && method === 'DELETE') return revokeKey(env, user, km[1]);
+  if (path === '/api/connectors' && method === 'GET') return json({ connectors: await connectors.listConnectors(env, user.id) });
+  if (path === '/api/connectors/audit' && method === 'GET') return json({ audit: await connectors.listAudit(env, user.id, parseInt(url.searchParams.get('limit') || '50', 10)) });
+  const com = path.match(/^\/api\/connectors\/([a-z]{1,20})$/);
+  if (com && connectors.connectorInfo(com[1])) {
+    if (method === 'PUT') return connectConnector(req, env, user, com[1]);
+    if (method === 'DELETE') return disconnectConnector(env, user, com[1]);
+  }
   return fail(404, 'NOT_FOUND', 'Not found');
+}
+
+const CONNECT_DAILY = 30;
+async function connectConnector(req, env, user, id) {
+  if ((await bump(env, `u:${user.id}:${today()}:conn`, 1, DAY_TTL)) > CONNECT_DAILY) {
+    return fail(429, 'DAILY_LIMIT', 'Too many connector changes today. Try again tomorrow.');
+  }
+  const b = await readJson(req, 2000);
+  const saved = await connectors.saveConnectorToken(env, user.id, id, typeof b.key === 'string' ? b.key : '');
+  await connectors.audit(env, user.id, id, 'connect', { detail: saved.hint });
+  return json({ connector: saved });
+}
+
+async function disconnectConnector(env, user, id) {
+  const had = await connectors.deleteConnectorToken(env, user.id, id);
+  if (had) await connectors.audit(env, user.id, id, 'disconnect');
+  return json({ ok: true, removed: had });
 }
 
 export default {
@@ -1975,7 +2003,7 @@ export default {
     try {
       return await handle(req, env, ctx);
     } catch (e) {
-      if (e instanceof HttpError) return fail(e.status, e.code, e.message);
+      if (e instanceof HttpError || e instanceof connectors.ConnectorError) return fail(e.status, e.code, e.message);
       console.error('unhandled', String(e && e.stack || e).slice(0, 500));
       return fail(500, 'INTERNAL', 'Something went wrong. Please try again.');
     }

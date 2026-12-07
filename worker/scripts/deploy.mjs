@@ -102,7 +102,11 @@ files.set('/icon-512.png', renderIcon(512, false));
 files.set('/icon-maskable-512.png', renderIcon(512, true));
 
 const workerSrc = readFileSync(join(ROOT, 'src', 'worker.js'), 'utf8');
+// Other src/*.js files are uploaded as extra ES modules that worker.js imports ("./name.js").
+const modules = readdirSync(join(ROOT, 'src')).filter((n) => n.endsWith('.js') && n !== 'worker.js').sort()
+  .map((n) => [n, readFileSync(join(ROOT, 'src', n), 'utf8')]);
 const h = createHash('sha256').update(workerSrc);
+for (const [n, src] of modules) h.update(n).update(src);
 for (const [p, b] of [...files].sort(([a], [c]) => (a < c ? -1 : 1))) h.update(p).update(b);
 const BUILD = h.digest('hex').slice(0, 12);
 
@@ -125,6 +129,7 @@ const bundle = `${mdSrc}\nconst __ASSETS = ${JSON.stringify(assets)};\nconst __B
 const dist = join(ROOT, 'dist');
 mkdirSync(dist, { recursive: true });
 writeFileSync(join(dist, 'worker.js'), bundle);
+for (const [n, src] of modules) writeFileSync(join(dist, n), src);
 for (const p of ['/icon-192.png', '/icon-512.png', '/icon-maskable-512.png']) writeFileSync(join(dist, p.slice(1)), files.get(p));
 console.log(`build ${BUILD}: ${files.size} assets, bundle ${(bundle.length / 1024).toFixed(1)} KiB -> dist/worker.js`);
 if (DRY) process.exit(0);
@@ -145,6 +150,9 @@ const metadata = {
   main_module: 'worker.js',
   compatibility_date: '2025-11-01',
   observability: { enabled: true },
+  // Keep secrets set outside this script (e.g. CONNECTOR_KEK via the secrets API). Bindings listed
+  // below still override a kept binding of the same name.
+  keep_bindings: ['secret_text'],
   bindings: [
     { type: 'ai', name: 'AI' },
     { type: 'd1', name: 'DB', id: '2d00a90f-a3c3-44b9-8ef2-775439e7b05d' },
@@ -156,6 +164,7 @@ const metadata = {
 const form = new FormData();
 form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
 form.append('worker.js', new Blob([bundle], { type: 'application/javascript+module' }), 'worker.js');
+for (const [n, src] of modules) form.append(n, new Blob([src], { type: 'application/javascript+module' }), n);
 
 async function cf(method, url, body, headers = {}) {
   const res = await fetch(url, { method, body, headers: { authorization: `Bearer ${token}`, ...headers } });

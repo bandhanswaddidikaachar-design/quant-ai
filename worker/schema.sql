@@ -98,3 +98,48 @@ CREATE TABLE IF NOT EXISTS memories (
 CREATE INDEX IF NOT EXISTS idx_memories_user ON memories(user_id, created_at);
 -- idx_conv_project is created only by migration 0004: putting it here would fail on a database
 -- that has not run the 0004 ALTER yet. Lookups by user already use idx_conv_user_updated.
+-- Connectors Hub (migration 0006).
+CREATE TABLE IF NOT EXISTS connector_tokens (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  connector TEXT NOT NULL,
+  ciphertext TEXT NOT NULL,
+  iv TEXT NOT NULL,
+  key_version INTEGER NOT NULL DEFAULT 1,
+  hint TEXT NOT NULL DEFAULT '',
+  scope TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'active',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  last_used_at INTEGER,
+  PRIMARY KEY (user_id, connector)
+);
+
+-- tool_actions: write actions (e.g. send mail) waiting for an explicit user confirmation.
+CREATE TABLE IF NOT EXISTS tool_actions (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  conversation_id TEXT,
+  connector TEXT NOT NULL,
+  tool TEXT NOT NULL,
+  args TEXT NOT NULL,
+  summary TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending',
+  result TEXT,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  decided_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_tool_actions_user ON tool_actions(user_id, status, created_at);
+
+-- connector_audit: what the assistant did with a connector on the user's behalf. Never stores keys.
+CREATE TABLE IF NOT EXISTS connector_audit (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  connector TEXT NOT NULL,
+  action TEXT NOT NULL,
+  tool TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'ok',
+  detail TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_connector_audit_user ON connector_audit(user_id, created_at);
