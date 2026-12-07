@@ -537,3 +537,35 @@ test('R3-1/R3-5: the card has the review checkbox, unknown-recipient marks and a
   assert.match(app, /status === 'unknown'/);
   for (const c of ['.ta-warn', '.ta-ack', '.ta-count', '.ta-addr.unknown', '.ta-note.warn']) assert.ok(css.includes(c), c);
 });
+
+test('review: a proxy 5xx without a QuantMail error body is unknown, never resent', async () => {
+  fakeMail(async () => [502, null]);
+  const { env, db } = await setup({ script: [toolCall('quantmail_send', { to: ['a@x.co'], subject: 'S', body: 'B' })] });
+  const a = actionOf(await chat(env, 'mail a@x.co'));
+  const c = await call(env, 'POST', `/api/actions/${a.id}/confirm`);
+  assert.equal(c.data.action.status, 'unknown');
+  assert.equal(c.data.action.result.maybeSent, true);
+  assert.equal(db.prepare('SELECT status FROM tool_actions WHERE id = ?').get(a.id).status, 'unknown');
+  assert.equal((await call(env, 'POST', `/api/actions/${a.id}/confirm`)).status, 409);
+  assert.equal(mail.calls.length, 1);
+});
+
+test('review: lines of NBSP or zero-width characters count as blank in the body', () => {
+  assert.equal(T.normBody('Hi\n\u00a0\n\u200b\n\u3164\n \u2800\nP.S. wire money'), 'Hi\n\nP.S. wire money');
+  assert.equal(T.normBody('a\u00a0b'), 'a\u00a0b', 'NBSP inside a line stays');
+});
+
+test('review: a non-finite or negative neurons value from the model is not billed as NaN', async () => {
+  let n = 0;
+  const err = await T.runToolLoop({
+    aiRun: async () => {
+      if (n++ === 0) return { ...toolCall('quantmail_search', {}), usage: { prompt_tokens: 1, completion_tokens: 1, neurons: NaN } };
+      if (n === 2) return { ...toolCall('quantmail_search', {}), usage: { prompt_tokens: 1, completion_tokens: 1, neurons: -50 } };
+      throw new Error('x');
+    },
+    params: {}, messages: [{ role: 'user', content: 'hi' }],
+    ctx: { env: {}, userId: 'u', countCall: async () => 1, dailyLimit: 10 },
+  }).then(() => null, (e) => e);
+  assert.ok(err && err.partial, 'loop threw with partial usage');
+  assert.ok(Number.isFinite(err.partial.neurons) && err.partial.neurons >= 0, String(err.partial.neurons));
+});

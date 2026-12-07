@@ -97,7 +97,10 @@ function listArg(v, name, required = false) {
 }
 // R3-5: runs of blank lines collapse to one, so text cannot hide below a screen of empty lines on the
 // confirmation card. The card shows, and QuantMail receives, this normalized body.
-export const normBody = (s) => String(s).replace(/\r\n?|[\u2028\u2029]/g, '\n').replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').replace(/^\n+|\s+$/g, '');
+// A line holding only spaces, NBSP, zero-width/format characters or blank-looking fillers counts as blank.
+export const normBody = (s) => String(s).replace(/\r\n?|[\u2028\u2029]/g, '\n')
+  .replace(/(?:[^\S\n]|\p{Cf}|[\u115f\u1160\u2800\u3164\uffa0])+$/gmu, '')
+  .replace(/\n{3,}/g, '\n\n').replace(/^\n+|\s+$/g, '');
 function mailArgs(a, withThread) {
   const subject = strArg(a.subject, 'subject', 300, true);
   if (/[\r\n]/.test(subject)) throw bad('subject must be one line');
@@ -183,7 +186,9 @@ async function qmFetch(ctx, key, method, path, body, extraHeaders = {}) {
   }
   if (!r.ok) {
     const msg = data && data.error && typeof data.error.message === 'string' ? data.error.message : `QuantMail returned HTTP ${r.status}.`;
-    throw new ToolError(r.status >= 500 || r.status < 400 ? 502 : r.status, 'QUANTMAIL_ERROR', clip(msg, 200));
+    // A 5xx without QuantMail's error envelope comes from a proxy in front of it (502/504/524): the
+    // request may have reached QuantMail, so a send must not be reported as not sent.
+    throw new ToolError(r.status >= 500 || r.status < 400 ? 502 : r.status, r.status >= 500 && !code ? 'QUANTMAIL_GATEWAY' : 'QUANTMAIL_ERROR', clip(msg, 200));
   }
   return data && typeof data === 'object' ? data : {};
 }
@@ -329,16 +334,18 @@ export async function confirmAction(ctx, id, opts = {}) {
     const key = await loadConnectorToken(env, userId, CONNECTOR);
     if (!key) throw new ToolError(409, 'NOT_CONNECTED', 'QuantMail is not connected.');
     // Only the stored arguments are sent; the client cannot change them at confirm time.
-    // R3-2: the action id is the Idempotency-Key, so a retried request for the same action is one send.
+    // R3-2: the action id goes as Idempotency-Key for when QuantMail supports it. It reads neither the
+    // header nor body.idempotencyKey today, so nothing here may resend an action.
     const data = await qmFetch(ctx, key, 'POST', '/v1/mail/send', { to: a.to, cc: a.cc, bcc: a.bcc, subject: a.subject, body: a.body }, { 'idempotency-key': id });
     const m = data.message || data.email || data.result || {};
     result = { status: clip(data.status || m.status || 'sent', 40), id: clip(data.id ?? data.messageId ?? data.jobId ?? m.id ?? '', 100) };
     await touch(env, userId);
   } catch (e) {
-    if (e instanceof ToolError && e.code === 'QUANTMAIL_TIMEOUT') {
-      // The request may have reached QuantMail: never report it as not sent.
+    if (e instanceof ToolError && (e.code === 'QUANTMAIL_TIMEOUT' || e.code === 'QUANTMAIL_GATEWAY')) {
+      // The request may have reached QuantMail: never report it as not sent. QuantMail ignores the
+      // Idempotency-Key today, so this status is the only guard against a duplicate send.
       status = 'unknown';
-      result = { maybeSent: true, error: 'QuantMail did not answer in time. The email may have been sent: check your Sent folder before sending it again.' };
+      result = { maybeSent: true, error: 'QuantMail did not confirm the send. The email may have been sent: check your Sent folder before sending it again.' };
     } else {
       status = 'failed';
       result = { error: clip(e instanceof ConnectorError ? e.message : 'Sending failed.', 300) };
@@ -470,7 +477,7 @@ async function toolLoop(o, usage, st) {
     if (u) { usage.prompt_tokens += u.prompt_tokens || 0; usage.completion_tokens += u.completion_tokens || 0; }
     const p = parseResult(res);
     reasoning += p.reasoning;
-    st.neurons += u && typeof u.neurons === 'number' ? Math.ceil(u.neurons)
+    st.neurons += u && Number.isFinite(u.neurons) ? Math.max(0, Math.ceil(u.neurons))
       : Math.ceil(promptChars / 32) + Math.ceil((p.content.length + p.reasoning.length + JSON.stringify(p.calls).length) / 8) + 1;
     const calls = offer ? p.calls.slice(0, MAX_CALLS_PER_ROUND) : [];
     if (!calls.length) return { content: p.content, reasoning, usage, neurons: st.neurons, toolCalls: st.used };
