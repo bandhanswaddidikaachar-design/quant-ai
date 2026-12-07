@@ -1,6 +1,6 @@
-/* Quanti service worker: network-first app shell. Never caches API (incl. /api/admin), media, /admin or the preview sandbox. */
+/* Quanty service worker: network-first app shell. Never caches API (incl. /api/admin), media, /admin or the preview sandbox. */
 'use strict';
-const CACHE = 'quanti-__BUILD__';
+const CACHE = 'quanty-__BUILD__';
 const SHELL = ['/', '/boot.js', '/app.css', '/app.js', '/md.js', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon-512.png'];
 
 self.addEventListener('install', (e) => {
@@ -14,7 +14,8 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('quanti-') && k !== CACHE).map((k) => caches.delete(k))))
+      // Also drops pre-rebrand quanti-* caches.
+      .then((keys) => Promise.all(keys.filter((k) => (k.startsWith('quanty-') || k.startsWith('quanti-')) && k !== CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });

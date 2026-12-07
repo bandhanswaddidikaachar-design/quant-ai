@@ -316,9 +316,9 @@ async function revokeShare(env, user, id) {
 function escHtml(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 }
-// Markdown via the bundled QuantiMD (public/md.js, prepended by deploy.mjs). Copy/Preview buttons are app-only.
+// Markdown via the bundled QuantyMD (public/md.js, prepended by deploy.mjs). Copy/Preview buttons are app-only.
 function shareMarkdown(src) {
-  const md = globalThis.QuantiMD;
+  const md = globalThis.QuantyMD;
   if (!md || typeof md.render !== 'function') return '<p class="sh-plain">' + escHtml(src) + '</p>';
   return md.render(src).replace(/<span class="code-acts">[\s\S]*?<\/span>/g, '');
 }

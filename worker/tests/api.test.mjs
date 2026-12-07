@@ -232,7 +232,7 @@ test('GET /v1/models and /v1/models/:id', async () => {
   assert.deepEqual(list.data.map((m) => m.id), ['quanty-pro', 'quanty-fast', 'quanty-think', 'quanty-code', 'quanty-open', 'quanty-vision']);
   for (const m of list.data) assert.deepEqual(Object.keys(m).sort(), ['created', 'id', 'object', 'owned_by']);
 
-  const one = await t.v1(key, '/v1/models/quanti-think');
+  const one = await t.v1(key, '/v1/models/quanty-think');
   assert.equal(one.status, 200);
   assert.equal((await one.json()).id, 'quanty-think');
   for (const bad of ['constructor', '__proto__', 'gpt-4o']) {

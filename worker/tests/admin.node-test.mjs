@@ -207,3 +207,18 @@ test('service worker does not intercept /admin or /api/admin', () => {
   }
   assert.equal(intercepted('/'), true, 'app shell is still handled');
 });
+
+test('service worker activate drops old quanty-* and pre-rebrand quanti-* caches only', async () => {
+  const listeners = {};
+  const deleted = [];
+  const caches = {
+    keys: async () => ['quanti-b1', 'quanty-b2', 'quanty-__BUILD__', 'other-app'],
+    delete: async (k) => { deleted.push(k); return true; },
+  };
+  const self = { location: { origin: 'https://q.test' }, addEventListener: (t, f) => { listeners[t] = f; }, clients: { claim: async () => {} } };
+  vm.runInNewContext(pub('sw.js'), { self, URL, caches, fetch: () => new Promise(() => {}), Request, Response });
+  let done;
+  listeners.activate({ waitUntil(p) { done = p; } });
+  await done;
+  assert.deepEqual(deleted.sort(), ['quanti-b1', 'quanty-b2']);
+});

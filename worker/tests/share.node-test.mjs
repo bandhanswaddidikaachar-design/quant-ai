@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 
 globalThis.__ASSETS = {};
 globalThis.__BUILD = 'test';
-await import('../public/md.js'); // the bundle prepends md.js, which defines globalThis.QuantiMD
+await import('../public/md.js'); // the bundle prepends md.js, which defines globalThis.QuantyMD
 const { default: worker } = await import('../src/worker.js');
 
 const schema = readFileSync(new URL('../schema.sql', import.meta.url), 'utf8');
