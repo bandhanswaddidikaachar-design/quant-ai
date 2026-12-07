@@ -1483,6 +1483,7 @@
     E.settings.showModal();
     loadUsage();
     loadKeys();
+    loadMemory();
   }
   async function loadUsage() {
     try {
@@ -1590,6 +1591,109 @@
   $('stKeyDone').addEventListener('click', hideFreshKey);
   $('stKeySnippetCopy').addEventListener('click', (e) => copyText($('stKeySnippet').textContent, e.currentTarget));
   E.settings.addEventListener('close', hideFreshKey);
+  // ---------- memory (settings) ----------
+  const mm = { list: $('stMems'), on: $('stMemOn'), input: $('stMemNew'), add: $('stMemAdd'), count: $('stMemCount'), clear: $('stMemClear') };
+  function renderMemory() {
+    const d = S.mem;
+    mm.list.textContent = '';
+    if (!d) return;
+    mm.on.checked = !!d.enabled;
+    mm.count.textContent = `${d.items.length} of ${d.max || 100}`;
+    mm.clear.disabled = !d.items.length;
+    if (!d.items.length) { mm.list.append(el('li', 'key-empty', 'No memories yet.')); return; }
+    for (const it of d.items) {
+      const li = el('li', 'key-item mem-item');
+      const txt = el('span', 'mem-text', it.content);
+      const rm = iconBtn('trash', 'Delete memory', () => deleteMemory(it, rm));
+      li.append(txt, rm);
+      mm.list.append(li);
+    }
+  }
+  async function loadMemory() {
+    mm.list.textContent = '';
+    mm.list.append(el('li', 'key-empty', 'Loading…'));
+    mm.count.textContent = '';
+    try {
+      const d = await apiJson('/api/memory');
+      S.mem = { items: d.items || [], enabled: d.enabled !== false, max: d.max || 100 };
+      renderMemory();
+    } catch (e) {
+      mm.list.textContent = '';
+      mm.list.append(el('li', 'key-empty', e.message));
+    }
+  }
+  async function addMemory() {
+    const content = mm.input.value.trim();
+    if (!content) { mm.input.focus(); return; }
+    if (content.length > 500) { toast('A memory can be up to 500 characters.', true); return; }
+    mm.add.disabled = true;
+    try {
+      const d = await apiJson('/api/memory', { method: 'POST', body: { content } });
+      mm.input.value = '';
+      if (S.mem) { S.mem.items.unshift(d.item); renderMemory(); } else loadMemory();
+      toast('Memory saved');
+    } catch (e) { toast(e.message, true); } finally { mm.add.disabled = false; }
+  }
+  async function deleteMemory(it, btn) {
+    btn.disabled = true;
+    try {
+      await apiJson('/api/memory/' + encodeURIComponent(it.id), { method: 'DELETE' });
+      if (S.mem) S.mem.items = S.mem.items.filter((x) => x.id !== it.id);
+      renderMemory();
+      toast('Memory deleted');
+    } catch (e) { toast(e.message, true); btn.disabled = false; }
+  }
+  mm.add.addEventListener('click', addMemory);
+  mm.input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); addMemory(); } });
+  mm.on.addEventListener('change', async () => {
+    const enabled = mm.on.checked;
+    mm.on.disabled = true;
+    try {
+      const d = await apiJson('/api/memory', { method: 'PUT', body: { enabled } });
+      if (S.mem) S.mem.enabled = !!d.enabled;
+      S.settings.memoryEnabled = !!d.enabled;
+      toast(d.enabled ? 'Memory turned on' : 'Memory turned off');
+    } catch (e) { mm.on.checked = !enabled; toast(e.message, true); } finally { mm.on.disabled = false; }
+  });
+  mm.clear.addEventListener('click', async () => {
+    if (!confirm('Delete all saved memories? This cannot be undone.')) return;
+    mm.clear.disabled = true;
+    try {
+      await apiJson('/api/memory', { method: 'DELETE', body: { confirm: 'DELETE' } });
+      if (S.mem) S.mem.items = [];
+      renderMemory();
+      toast('All memories deleted');
+    } catch (e) { toast(e.message, true); mm.clear.disabled = false; }
+  });
+
+  // ---------- save to memory (from a message) ----------
+  const md = { dlg: $('memDlg'), text: $('mdText'), count: $('mdCount'), note: $('mdNote'), err: $('mdErr'), save: $('mdSave') };
+  function mdCount() { md.count.textContent = `${md.text.value.length} / 500`; }
+  function openMemDlg(text) {
+    md.text.value = String(text || '').trim().slice(0, 500);
+    md.err.hidden = true;
+    md.save.disabled = false;
+    md.note.hidden = S.settings.memoryEnabled !== false;
+    mdCount();
+    md.dlg.showModal();
+    md.text.focus();
+  }
+  md.text.addEventListener('input', mdCount);
+  md.save.addEventListener('click', async () => {
+    const content = md.text.value.trim();
+    if (!content || content.length > 500) { md.err.textContent = 'A memory must be 1 to 500 characters.'; md.err.hidden = false; md.text.focus(); return; }
+    md.err.hidden = true;
+    md.save.disabled = true;
+    try {
+      const d = await apiJson('/api/memory', { method: 'POST', body: { content } });
+      if (S.mem) S.mem.items.unshift(d.item);
+      md.dlg.close();
+      toast('Saved to memory');
+    } catch (e) { md.err.textContent = e.message; md.err.hidden = false; md.save.disabled = false; }
+  });
+  $('mdClose').addEventListener('click', () => md.dlg.close());
+  $('mdCancel').addEventListener('click', () => md.dlg.close());
+  md.dlg.addEventListener('click', (e) => { if (e.target === md.dlg) md.dlg.close(); });
   // ---------- share links ----------
   const sh = { dlg: $('shareDlg'), status: $('shStatus'), row: $('shLinkRow'), url: $('shUrl'), copy: $('shCopy'), create: $('shCreate'), revoke: $('shRevoke'), conv: null };
   function shareState(active, url, createdAt) {
