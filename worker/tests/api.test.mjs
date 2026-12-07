@@ -297,7 +297,7 @@ test('non-stream completion: shape, passthrough and no history', async () => {
   t.AI.text = ['<think>plan</think>\n\n  The answer.  '];
   const res = await t.v1(key, '/v1/chat/completions', {
     body: {
-      model: 'quanty-fast', temperature: 0.2, top_p: 0.9, max_tokens: 100000, tools: [{ type: 'function' }], stop: ['x'],
+      model: 'quanty-fast', temperature: 0.2, top_p: 0.9, max_tokens: 100000, stop: ['x'],
       messages: [{ role: 'developer', content: 'Be terse.' }, { role: 'user', content: [{ type: 'text', text: 'a' }, { type: 'text', text: 'b' }] }],
     },
   });
@@ -433,11 +433,12 @@ test('validation errors are 400/404 and do not use quota', async () => {
     [chatBody({ messages: [] }), 400, 'messages', null],
     [chatBody({ messages: 'hi' }), 400, 'messages', null],
     [chatBody({ messages: [{ role: 'system', content: 'only system' }] }), 400, 'messages', null],
-    [chatBody({ messages: [{ role: 'tool', content: 'x' }] }), 400, 'messages[0].role', 'unsupported_role'],
+    [chatBody({ messages: [{ role: 'function', name: 'f', content: 'x' }] }), 400, 'messages[0].role', 'unsupported_role'],
+    [chatBody({ messages: [{ role: 'user', content: 'x' }, { role: 'tool', content: 'x' }] }), 400, 'messages[1].tool_call_id', null],
     [chatBody({ messages: [{ role: 'wizard', content: 'x' }] }), 400, 'messages[0].role', null],
     [chatBody({ messages: [{ role: 'user', content: 42 }] }), 400, 'messages[0].content', null],
     [chatBody({ messages: [{ role: 'user', content: [{ type: 'audio' }] }] }), 400, 'messages[0].content[0].type', null],
-    [chatBody({ messages: [{ role: 'user', content: 'x'.repeat(120001) }] }), 400, 'messages', 'context_length_exceeded'],
+    [chatBody({ messages: [{ role: 'user', content: 'x'.repeat(450000) }] }), 400, 'messages', 'context_length_exceeded'],
     [chatBody({ messages: Array.from({ length: 201 }, () => ({ role: 'user', content: 'x' })) }), 400, 'messages', null],
     [chatBody({ temperature: 3 }), 400, 'temperature', null],
     [chatBody({ temperature: '1' }), 400, 'temperature', null],

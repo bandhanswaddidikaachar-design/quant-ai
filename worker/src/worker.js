@@ -6,13 +6,20 @@ const SESSION_MS = 30 * 24 * 3600 * 1000;
 const COOKIE = '__Host-qs';
 const enc = new TextEncoder();
 
+// ctx: context window in tokens. tools: the model's published Workers AI schema accepts
+// OpenAI-style `tools`/`tool_choice`, assistant `tool_calls` and `tool` messages with
+// `tool_call_id`, and returns `tool_calls` with string `arguments`.
+// Source for both: https://developers.cloudflare.com/workers-ai/models/<model-slug>/
+// (model page plus its sync-input.json / sync-output.json schema).
+// fast and open are listed as "Function calling: Yes", but their published message schema has
+// no tool_calls / tool_call_id, so they are not used for tool requests.
 const MODELS = [
-  { key: 'pro', id: '@cf/deepseek-ai/deepseek-v4.1-flash-1017', name: 'Quanty Pro', engine: 'DeepSeek V4.1 Flash', desc: 'Smart all-rounder with long context. Turn on Think for harder questions.', reasoning: 'toggle', vision: false, maxTokens: 8192 },
-  { key: 'fast', id: '@cf/meta/llama-4-scout-17b-16e-instruct', name: 'Quanty Fast', engine: 'Llama 4 Scout 17B', desc: 'Quickest replies. Understands images.', reasoning: 'none', vision: true, maxTokens: 4096 },
-  { key: 'think', id: '@cf/zai-org/glm-5.3', name: 'Quanty Think', engine: 'GLM-5.3', desc: 'Strongest reasoning for hard problems. Daily limit applies.', reasoning: 'always', vision: false, maxTokens: 8192, premium: true },
-  { key: 'code', id: '@cf/qwen/qwen3.8-27b', name: 'Quanty Code', engine: 'Qwen 3.8 27B', desc: 'Programming, debugging and code review.', reasoning: 'always', vision: false, maxTokens: 8192 },
-  { key: 'open', id: '@cf/openai/gpt-oss-120b', name: 'Quanty Open', engine: 'gpt-oss-120b', desc: 'Open-weight reasoning model from OpenAI.', reasoning: 'always', vision: false, maxTokens: 8192 },
-  { key: 'vision', id: '@cf/google/gemma-4-26b-a4b-it', name: 'Quanty Vision', engine: 'Gemma 4 26B', desc: 'Careful reading of images, screenshots and charts.', reasoning: 'always', vision: true, maxTokens: 4096 },
+  { key: 'pro', id: '@cf/deepseek-ai/deepseek-v4.1-flash-1017', name: 'Quanty Pro', engine: 'DeepSeek V4.1 Flash', desc: 'Smart all-rounder with long context. Turn on Think for harder questions.', reasoning: 'toggle', vision: false, maxTokens: 8192, ctx: 1048576, tools: true },
+  { key: 'fast', id: '@cf/meta/llama-4-scout-17b-16e-instruct', name: 'Quanty Fast', engine: 'Llama 4 Scout 17B', desc: 'Quickest replies. Understands images.', reasoning: 'none', vision: true, maxTokens: 4096, ctx: 131000, tools: false },
+  { key: 'think', id: '@cf/zai-org/glm-5.3', name: 'Quanty Think', engine: 'GLM-5.3', desc: 'Strongest reasoning for hard problems. Daily limit applies.', reasoning: 'always', vision: false, maxTokens: 8192, premium: true, ctx: 1048576, tools: true },
+  { key: 'code', id: '@cf/qwen/qwen3.8-27b', name: 'Quanty Code', engine: 'Qwen 3.8 27B', desc: 'Programming, debugging and code review.', reasoning: 'always', vision: false, maxTokens: 8192, ctx: 262144, tools: true },
+  { key: 'open', id: '@cf/openai/gpt-oss-120b', name: 'Quanty Open', engine: 'gpt-oss-120b', desc: 'Open-weight reasoning model from OpenAI.', reasoning: 'always', vision: false, maxTokens: 8192, ctx: 128000, tools: false },
+  { key: 'vision', id: '@cf/google/gemma-4-26b-a4b-it', name: 'Quanty Vision', engine: 'Gemma 4 26B', desc: 'Careful reading of images, screenshots and charts.', reasoning: 'always', vision: true, maxTokens: 4096, ctx: 256000, tools: true },
 ];
 // Null prototype so lookups like MODEL_BY_KEY['constructor'] return undefined.
 const MODEL_BY_KEY = Object.assign(Object.create(null), Object.fromEntries(MODELS.map((m) => [m.key, m])));
@@ -1178,10 +1185,21 @@ async function revokeKey(env, user, id) {
 const V1_CREATED = 1767225600;
 const V1_RPM = 60;
 const V1_MAX_BODY = 12_000_000;
-const V1_MAX_TEXT = 120000;
+// Context budget. Tokens are estimated as characters / 3.5 over everything sent upstream
+// (message text, tool definitions, assistant tool_calls, tool results), plus a fixed cost
+// per message and per image. Real tokenizers differ by model; this is a guard, not a count.
+const V1_CHARS_PER_TOKEN = 3.5;
+const V1_MSG_TOKENS = 4;
+const V1_IMAGE_TOKENS = 1000;
 const V1_MAX_IMAGE = 5 * 1024 * 1024;
 const V1_MAX_IMAGES = 4;
 const V1_MAX_MESSAGES = 200;
+const V1_MAX_TOOLS = 128;
+const V1_MAX_TOOLS_JSON = 200_000; // characters of JSON over all tool definitions
+const V1_MAX_TOOL_CALLS = 128; // per assistant message, in and out
+const V1_TOOL_NAME_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+// Preferred models when a tool request has to be moved off the requested model.
+const V1_TOOL_ROUTE = ['code', 'pro', 'vision'];
 
 class V1Error extends Error {
   constructor(status, code, message, param = null, headers = {}) {
@@ -1201,7 +1219,7 @@ function v1Cors(req) {
     'access-control-allow-origin': '*',
     'access-control-allow-methods': 'GET, POST, OPTIONS',
     'access-control-allow-headers': 'authorization, content-type',
-    'access-control-expose-headers': 'retry-after, x-request-id',
+    'access-control-expose-headers': 'retry-after, x-request-id, x-quanty-routed-model',
     'access-control-max-age': '86400',
   };
   const rh = req.headers.get('access-control-request-headers');
@@ -1309,14 +1327,34 @@ function v1ParseMessages(raw) {
   if (!Array.isArray(raw) || !raw.length) throw v1Bad("'messages' must be a non-empty array.", 'messages');
   if (raw.length > V1_MAX_MESSAGES) throw v1Bad(`Too many messages (at most ${V1_MAX_MESSAGES}).`, 'messages');
   const out = [];
-  let chars = 0, images = 0, hasUser = false;
+  const callIds = new Set();
+  let chars = 0, images = 0, hasUser = false, toolHistory = false;
   for (let i = 0; i < raw.length; i++) {
     const m = raw[i];
     const p = `messages[${i}]`;
     if (!m || typeof m !== 'object' || Array.isArray(m)) throw v1Bad(`${p} must be an object.`, p);
     const role = m.role === 'developer' ? 'system' : m.role;
-    if (role === 'tool' || role === 'function') throw v1Bad(`Role '${role}' is not supported. Tool calling is not available.`, `${p}.role`, 'unsupported_role');
-    if (role !== 'system' && role !== 'user' && role !== 'assistant') throw v1Bad(`${p}.role must be 'system', 'user' or 'assistant'.`, `${p}.role`);
+    if (role === 'function') throw v1Bad("Role 'function' is not supported. Send tool results with role 'tool' and a 'tool_call_id'.", `${p}.role`, 'unsupported_role');
+    if (role !== 'system' && role !== 'user' && role !== 'assistant' && role !== 'tool') throw v1Bad(`${p}.role must be 'system', 'user', 'assistant' or 'tool'.`, `${p}.role`);
+    if (role === 'tool') {
+      const tid = m.tool_call_id;
+      if (typeof tid !== 'string' || !tid || tid.length > 200) throw v1Bad(`${p}.tool_call_id must be a non-empty string (at most 200 characters).`, `${p}.tool_call_id`);
+      if (!callIds.has(tid)) throw v1Bad(`${p}.tool_call_id '${tid.slice(0, 80)}' does not match a tool call in an earlier assistant message.`, `${p}.tool_call_id`);
+      let text;
+      if (typeof m.content === 'string') text = m.content;
+      else if (Array.isArray(m.content)) {
+        text = m.content.map((part, j) => {
+          const pp = `${p}.content[${j}]`;
+          if (!part || typeof part !== 'object' || part.type !== 'text' || typeof part.text !== 'string') throw v1Bad(`${pp} must be a text part. Tool results can only contain text.`, pp);
+          return part.text;
+        }).join('\n');
+      } else throw v1Bad(`${p}.content must be a string or an array of text parts.`, `${p}.content`);
+      chars += text.length + tid.length;
+      toolHistory = true;
+      out.push({ role: 'tool', tool_call_id: tid, content: text });
+      continue;
+    }
+    if (m.tool_calls != null && role !== 'assistant') throw v1Bad(`${p}.tool_calls is only allowed on assistant messages.`, `${p}.tool_calls`);
     let content = m.content;
     if (content == null && role === 'assistant') content = '';
     if (typeof content === 'string') {
@@ -1347,12 +1385,96 @@ function v1ParseMessages(raw) {
     } else {
       throw v1Bad(`${p}.content must be a string or an array of content parts.`, `${p}.content`);
     }
+    if (role === 'assistant' && m.tool_calls != null) {
+      const tc = v1ParseToolCalls(m.tool_calls, `${p}.tool_calls`);
+      if (tc.length) {
+        for (const c of tc) { callIds.add(c.id); chars += c.id.length + c.function.name.length + c.function.arguments.length; }
+        out[out.length - 1].tool_calls = tc;
+        toolHistory = true;
+      }
+    }
     if (role === 'user') hasUser = true;
-    if (chars > V1_MAX_TEXT) throw v1Bad(`Messages are too long (at most ${V1_MAX_TEXT} characters in total).`, 'messages', 'context_length_exceeded');
   }
   if (!hasUser) throw v1Bad('At least one user message is required.', 'messages');
-  return { messages: out, chars, images };
+  return { messages: out, chars, images, toolHistory };
 }
+
+function v1ParseToolCalls(raw, p) {
+  if (!Array.isArray(raw)) throw v1Bad(`${p} must be an array.`, p);
+  if (raw.length > V1_MAX_TOOL_CALLS) throw v1Bad(`${p} has too many entries (at most ${V1_MAX_TOOL_CALLS}).`, p);
+  return raw.map((c, k) => {
+    const pk = `${p}[${k}]`;
+    if (!c || typeof c !== 'object' || Array.isArray(c)) throw v1Bad(`${pk} must be an object.`, pk);
+    if (typeof c.id !== 'string' || !c.id || c.id.length > 200) throw v1Bad(`${pk}.id must be a non-empty string (at most 200 characters).`, `${pk}.id`);
+    if (c.type != null && c.type !== 'function') throw v1Bad(`${pk}.type must be 'function'.`, `${pk}.type`);
+    const f = c.function;
+    if (!f || typeof f !== 'object' || Array.isArray(f)) throw v1Bad(`${pk}.function must be an object.`, `${pk}.function`);
+    if (typeof f.name !== 'string' || !V1_TOOL_NAME_RE.test(f.name)) throw v1Bad(`${pk}.function.name must match ${V1_TOOL_NAME_RE.source}.`, `${pk}.function.name`);
+    let args = f.arguments;
+    if (args == null) args = '{}';
+    else if (typeof args === 'object') args = JSON.stringify(args);
+    else if (typeof args !== 'string') throw v1Bad(`${pk}.function.arguments must be a JSON string.`, `${pk}.function.arguments`);
+    return { id: c.id, type: 'function', function: { name: f.name, arguments: args } };
+  });
+}
+
+// Validates tools / tool_choice / parallel_tool_calls.
+// Returns { tools, toolChoice, parallel, chars } where tools is null when no tools go upstream.
+function v1ParseTools(body) {
+  const pt = body.parallel_tool_calls;
+  if (pt != null && typeof pt !== 'boolean') throw v1Bad("'parallel_tool_calls' must be a boolean.", 'parallel_tool_calls');
+  let tools = body.tools;
+  if (tools != null) {
+    if (!Array.isArray(tools)) throw v1Bad("'tools' must be an array.", 'tools');
+    if (tools.length > V1_MAX_TOOLS) throw v1Bad(`Too many tools (at most ${V1_MAX_TOOLS}).`, 'tools');
+    const names = new Set();
+    tools = tools.map((t, i) => {
+      const p = `tools[${i}]`;
+      if (!t || typeof t !== 'object' || Array.isArray(t)) throw v1Bad(`${p} must be an object.`, p);
+      if (t.type !== 'function') throw v1Bad(`${p}.type must be 'function'.`, `${p}.type`);
+      const f = t.function;
+      if (!f || typeof f !== 'object' || Array.isArray(f)) throw v1Bad(`${p}.function must be an object.`, `${p}.function`);
+      if (typeof f.name !== 'string' || !V1_TOOL_NAME_RE.test(f.name)) throw v1Bad(`${p}.function.name must match ${V1_TOOL_NAME_RE.source}.`, `${p}.function.name`, 'invalid_tool_name');
+      if (names.has(f.name)) throw v1Bad(`${p}.function.name '${f.name}' is used by more than one tool.`, `${p}.function.name`, 'invalid_tool_name');
+      names.add(f.name);
+      if (f.description != null && typeof f.description !== 'string') throw v1Bad(`${p}.function.description must be a string.`, `${p}.function.description`);
+      if (f.parameters != null && (typeof f.parameters !== 'object' || Array.isArray(f.parameters))) throw v1Bad(`${p}.function.parameters must be a JSON Schema object.`, `${p}.function.parameters`);
+      if (f.strict != null && typeof f.strict !== 'boolean') throw v1Bad(`${p}.function.strict must be a boolean.`, `${p}.function.strict`);
+      const fn = { name: f.name, parameters: f.parameters || { type: 'object', properties: {} } };
+      if (f.description) fn.description = f.description;
+      if (f.strict != null) fn.strict = f.strict;
+      return { type: 'function', function: fn };
+    });
+  } else tools = [];
+  const chars = tools.length ? JSON.stringify(tools).length : 0;
+  if (chars > V1_MAX_TOOLS_JSON) throw v1Bad(`Tool definitions are too large (at most ${V1_MAX_TOOLS_JSON} characters of JSON in total).`, 'tools');
+
+  const tc = body.tool_choice;
+  let toolChoice = null;
+  if (tc != null) {
+    if (tc === 'auto' || tc === 'none' || tc === 'required') toolChoice = tc;
+    else if (tc && typeof tc === 'object' && !Array.isArray(tc) && tc.type === 'function' && tc.function && typeof tc.function.name === 'string') {
+      if (!tools.some((t) => t.function.name === tc.function.name)) throw v1Bad(`tool_choice names '${tc.function.name.slice(0, 64)}', which is not in 'tools'.`, 'tool_choice');
+      toolChoice = { type: 'function', function: { name: tc.function.name } };
+    } else throw v1Bad("'tool_choice' must be 'auto', 'none', 'required' or {\"type\":\"function\",\"function\":{\"name\":...}}.", 'tool_choice');
+    if (toolChoice === 'required' && !tools.length) throw v1Bad("tool_choice 'required' needs at least one entry in 'tools'.", 'tool_choice');
+  }
+  // tool_choice 'none' (or no tools) means nothing is sent upstream.
+  const active = tools.length > 0 && toolChoice !== 'none';
+  return { tools: active ? tools : null, toolChoice: active ? toolChoice : null, parallel: pt ?? null, chars: active ? chars : 0 };
+}
+
+// Models that may serve tool requests. V1_TOOL_MODELS (comma-separated keys) overrides the table.
+function v1ToolCapable(env, m) {
+  const o = env && typeof env.V1_TOOL_MODELS === 'string' ? env.V1_TOOL_MODELS : null;
+  if (o != null) return o.split(',').map((s) => s.trim()).includes(m.key);
+  return m.tools === true;
+}
+
+// Estimated prompt tokens for `chars` characters of text spread over `count` messages with `images` images.
+const v1PromptTokens = (chars, count, images) => Math.ceil(chars / V1_CHARS_PER_TOKEN) + count * V1_MSG_TOKENS + images * V1_IMAGE_TOKENS;
+const v1MaxTokens = (P, m) => Math.min(P.maxTokens ?? m.maxTokens, m.maxTokens);
+const v1Fits = (P, m, promptTokens) => promptTokens + v1MaxTokens(P, m) <= m.ctx;
 
 function v1Params(body) {
   if (body.model === undefined || body.model === null || body.model === '') throw v1Bad("'model' is required. Call GET /v1/models for the list.", 'model');
@@ -1398,7 +1520,7 @@ async function v1Quota(env, user, model) {
 
 async function v1Charge(env, q, acc, promptChars) {
   const u = acc.usage;
-  const n = u && typeof u.neurons === 'number' ? Math.ceil(u.neurons) : Math.ceil((acc.content.length + acc.reasoning.length) / 8) + Math.ceil(promptChars / 32) + 1;
+  const n = u && typeof u.neurons === 'number' ? Math.ceil(u.neurons) : Math.ceil(v1OutChars(acc) / 8) + Math.ceil(promptChars / 32) + 1;
   try {
     await bump(env, `${q.uk}:neurons`, n, DAY_TTL);
     await bump(env, `g:${q.d}:neurons`, n, DAY_TTL);
@@ -1407,7 +1529,26 @@ async function v1Charge(env, q, acc, promptChars) {
   }
 }
 
-// Yields { content, reasoning, usage, finish } from a Workers AI result (SSE stream or plain object).
+// Tool call fragments from an upstream payload, as [{ key, id, name, args }].
+// `key` identifies one call across stream chunks; args is a fragment (stream) or the full JSON string.
+// Shapes accepted: OpenAI message.tool_calls / delta.tool_calls (string arguments) and the legacy
+// Workers AI top-level `tool_calls` (object arguments, e.g. llama-4-scout sync-output schema).
+function v1ToolFrags(list, prefix) {
+  if (!Array.isArray(list)) return [];
+  return list.map((c, i) => {
+    if (!c || typeof c !== 'object') return null;
+    const f = c.function && typeof c.function === 'object' ? c.function : c;
+    const a = f.arguments;
+    return {
+      key: prefix + (Number.isInteger(c.index) ? c.index : i),
+      id: typeof c.id === 'string' && c.id ? c.id.slice(0, 200) : null,
+      name: typeof f.name === 'string' && f.name ? f.name : null,
+      args: typeof a === 'string' ? a : a && typeof a === 'object' ? JSON.stringify(a) : '',
+    };
+  }).filter(Boolean);
+}
+
+// Yields { content, reasoning, tools, usage, finish } from a Workers AI result (SSE stream or plain object).
 async function* v1Deltas(upstream) {
   const st = { inThink: false };
   if (!(upstream instanceof ReadableStream)) {
@@ -1415,9 +1556,11 @@ async function* v1Deltas(upstream) {
     const msg = (ch && ch.message) || {};
     const r0 = typeof msg.reasoning_content === 'string' ? msg.reasoning_content : typeof msg.reasoning === 'string' ? msg.reasoning : '';
     const [c, r] = splitThink(st, extractText(upstream));
-    yield { content: c, reasoning: r0 + r, usage: (upstream && upstream.usage) || null, finish: (ch && ch.finish_reason) || null };
+    const tools = Array.isArray(msg.tool_calls) && msg.tool_calls.length ? v1ToolFrags(msg.tool_calls, 'm') : v1ToolFrags(upstream && upstream.tool_calls, 't');
+    yield { content: c, reasoning: r0 + r, tools, usage: (upstream && upstream.usage) || null, finish: (ch && ch.finish_reason) || null };
     return;
   }
+  let sawDelta = false;
   const parse = (line) => {
     line = line.replace(/\r$/, '');
     if (!line.startsWith('data:')) return null;
@@ -1425,16 +1568,19 @@ async function* v1Deltas(upstream) {
     if (!p || p === '[DONE]') return null;
     let j;
     try { j = JSON.parse(p); } catch { return null; }
-    let c = '', r = '', finish = null;
+    let c = '', r = '', finish = null, tools = [];
     const ch = j.choices && j.choices[0];
     if (ch) {
       const d = ch.delta || ch.message || {};
       c = typeof d.content === 'string' ? d.content : '';
       r = typeof d.reasoning_content === 'string' ? d.reasoning_content : typeof d.reasoning === 'string' ? d.reasoning : '';
       finish = ch.finish_reason || null;
+      if (Array.isArray(d.tool_calls) && d.tool_calls.length) { tools = v1ToolFrags(d.tool_calls, 'd'); sawDelta = true; }
     } else if (typeof j.response === 'string') c = j.response;
+    // Legacy streams may repeat complete calls at top level; ignore them once deltas were seen.
+    if (!tools.length && !sawDelta && Array.isArray(j.tool_calls)) tools = v1ToolFrags(j.tool_calls, 't');
     if (c) { const [cc, rr] = splitThink(st, c); c = cc; r += rr; }
-    return { content: c, reasoning: r, usage: j.usage || null, finish };
+    return { content: c, reasoning: r, tools, usage: j.usage || null, finish };
   };
   const reader = upstream.getReader();
   const dec = new TextDecoder();
@@ -1458,6 +1604,11 @@ async function* v1Deltas(upstream) {
   }
 }
 
+const v1CallId = () => 'call_' + crypto.randomUUID().replace(/-/g, '').slice(0, 24);
+
+// Merges one event into acc. Returns [content, reasoning, toolDeltas] to forward to the client.
+// Tool calls are collected per upstream key. A call is emitted (given a client index and an id)
+// once its name is known; argument text seen before that is sent along with the name.
 function v1Take(acc, ev) {
   let c = ev.content || '';
   const r = ev.reasoning || '';
@@ -1466,39 +1617,106 @@ function v1Take(acc, ev) {
   acc.reasoning += r;
   if (ev.usage) acc.usage = ev.usage;
   if (ev.finish) acc.finish = ev.finish;
-  return [c, r];
+  const out = [];
+  if (acc.tools && ev.tools && ev.tools.length) {
+    for (const f of ev.tools) {
+      let call = acc.byKey.get(f.key);
+      const full = !f.key.startsWith('d'); // object / legacy shapes carry the whole call
+      if (!call) {
+        call = { id: f.id, name: f.name, args: '', index: -1, sent: 0 };
+        acc.byKey.set(f.key, call);
+      } else if (call.index === -2 || (full && call.index >= 0)) continue; // dropped, or a repeated complete call
+      if (!call.id && f.id) call.id = f.id;
+      if (!call.name && f.name) call.name = f.name;
+      call.args = full ? f.args : call.args + f.args;
+      if (call.index < 0) {
+        if (!call.name) continue;
+        if (acc.calls.length >= V1_MAX_TOOL_CALLS || (acc.parallel === false && acc.calls.length >= 1)) { call.index = -2; continue; }
+        call.index = acc.calls.length;
+        call.id = call.id || v1CallId();
+        acc.calls.push(call);
+        out.push({ index: call.index, id: call.id, type: 'function', function: { name: call.name, arguments: call.args } });
+        call.sent = call.args.length;
+      } else if (call.index >= 0 && call.args.length > call.sent) {
+        out.push({ index: call.index, function: { arguments: call.args.slice(call.sent) } });
+        call.sent = call.args.length;
+      }
+    }
+  }
+  return [c, r, out];
+}
+function v1DoneTools(acc) {
+  let dropped = 0;
+  for (const call of acc.byKey.values()) if (call.index === -1) dropped++;
+  if (dropped) console.error('v1 dropped tool calls without a name', dropped);
+  return acc.calls.map((call) => ({ id: call.id, type: 'function', function: { name: call.name, arguments: call.args || '{}' } }));
 }
 function v1Finish(acc, maxTokens) {
   if (acc.finish === 'length') return 'length';
+  if (acc.calls.length) return 'tool_calls';
   if (!acc.finish && acc.usage && Number.isFinite(acc.usage.completion_tokens) && acc.usage.completion_tokens >= maxTokens) return 'length';
   return 'stop';
 }
-function v1Usage(acc, promptChars) {
+const v1OutChars = (acc) => acc.content.length + acc.reasoning.length + acc.calls.reduce((n, c) => n + c.name.length + c.args.length, 0);
+function v1Usage(acc, promptTokens) {
   const u = acc.usage || {};
-  const p = Number.isFinite(u.prompt_tokens) ? u.prompt_tokens : Math.ceil(promptChars / 4);
-  const c = Number.isFinite(u.completion_tokens) ? u.completion_tokens : Math.ceil((acc.content.length + acc.reasoning.length) / 4);
+  const p = Number.isFinite(u.prompt_tokens) ? u.prompt_tokens : promptTokens;
+  const c = Number.isFinite(u.completion_tokens) ? u.completion_tokens : Math.ceil(v1OutChars(acc) / V1_CHARS_PER_TOKEN);
   return { prompt_tokens: p, completion_tokens: c, total_tokens: p + c };
 }
 
 async function v1Chat(req, env, ctx, user, base) {
   const body = await v1ReadBody(req);
   const P = v1Params(body);
-  const { messages, chars, images } = v1ParseMessages(body.messages);
+  const T = v1ParseTools(body);
+  const { messages, chars, images, toolHistory } = v1ParseMessages(body.messages);
+  const promptChars = chars + T.chars;
+  const promptTokens = v1PromptTokens(promptChars, messages.length, images);
+  // A tool-capable model is needed when tools are sent upstream or the history has tool turns.
+  const needTools = T.tools != null || toolHistory;
+  const usable = (m) => (!images || m.vision) && (!needTools || v1ToolCapable(env, m));
   let model = P.model;
-  if (images && !model.vision) model = MODEL_BY_KEY.fast;
+  if (!usable(model)) {
+    if (needTools) {
+      const pick = V1_TOOL_ROUTE.map((k) => MODEL_BY_KEY[k]).filter(usable);
+      model = pick.find((m) => v1Fits(P, m, promptTokens)) || pick[0];
+      if (!model) {
+        throw new V1Error(400, 'tools_unsupported', `No Quanty model can serve this request with tool calling${images ? ' and images' : ''}. Remove 'tools' or the tool messages, or use another model.`, T.tools != null ? 'tools' : 'messages');
+      }
+    } else model = MODEL_BY_KEY.fast;
+  }
+  if (!v1Fits(P, model, promptTokens)) {
+    const mt = v1MaxTokens(P, model);
+    throw v1Bad(`This request needs about ${promptTokens} prompt tokens plus ${mt} for the reply, but quanty-${model.key} has a context window of ${model.ctx} tokens. Shorten the messages or lower max_tokens.`, 'messages', 'context_length_exceeded');
+  }
   const q = await v1Quota(env, user, model);
 
   const candidates = [model];
-  if (model.key !== 'pro' && !images) candidates.push(MODEL_BY_KEY.pro);
-  if (model.key !== 'fast') candidates.push(MODEL_BY_KEY.fast);
+  if (needTools) {
+    for (const k of V1_TOOL_ROUTE) if (k !== model.key) candidates.push(MODEL_BY_KEY[k]);
+  } else {
+    if (model.key !== 'pro' && !images) candidates.push(MODEL_BY_KEY.pro);
+    if (model.key !== 'fast') candidates.push(MODEL_BY_KEY.fast);
+  }
+  // When tools are sent, the upstream call is not streamed: the published Workers AI schemas
+  // document tool_calls in the non-streaming output only. With stream: true the client still
+  // gets SSE, synthesized from the complete result (role, reasoning, content, tool_calls,
+  // finish, usage, [DONE]). v1Deltas also accepts streamed delta.tool_calls, should the
+  // binding return a stream anyway.
+  const upstreamStream = T.tools == null;
   let upstream = null, used = null, maxTokens = 0;
   for (const m of candidates) {
-    if (images && !m.vision) continue;
-    maxTokens = Math.min(P.maxTokens ?? m.maxTokens, m.maxTokens);
-    const params = { messages, stream: true, max_tokens: maxTokens };
+    if (!usable(m) || !v1Fits(P, m, promptTokens)) continue;
+    maxTokens = v1MaxTokens(P, m);
+    const params = { messages, stream: upstreamStream, max_tokens: maxTokens };
     if (P.temperature != null) params.temperature = P.temperature;
     if (P.topP != null) params.top_p = P.topP;
     if (m.key === 'pro') params.chat_template_kwargs = { thinking: P.thinking };
+    if (T.tools) {
+      params.tools = T.tools;
+      if (T.toolChoice) params.tool_choice = T.toolChoice;
+      if (T.parallel != null) params.parallel_tool_calls = T.parallel;
+    }
     try {
       upstream = await env.AI.run(m.id, params);
       used = m;
@@ -1512,7 +1730,8 @@ async function v1Chat(req, env, ctx, user, base) {
   const id = 'chatcmpl-' + crypto.randomUUID().replace(/-/g, '');
   const created = Math.floor(now() / 1000);
   const modelId = 'quanty-' + used.key;
-  const acc = { content: '', reasoning: '', usage: null, finish: null, started: false };
+  if (used.key !== P.model.key) base = { ...base, 'x-quanty-routed-model': modelId };
+  const acc = { content: '', reasoning: '', usage: null, finish: null, started: false, tools: T.tools != null, parallel: T.parallel, byKey: new Map(), calls: [] };
 
   if (!P.stream) {
     let failed = false;
@@ -1522,14 +1741,17 @@ async function v1Chat(req, env, ctx, user, base) {
       failed = true;
       console.error('v1 upstream failed', String(e && e.message || e).slice(0, 300));
     }
-    ctx.waitUntil(v1Charge(env, q, acc, chars));
+    ctx.waitUntil(v1Charge(env, q, acc, promptChars));
     if (failed) throw new V1Error(502, 'upstream_error', 'The model failed while answering. Try again.');
-    const message = { role: 'assistant', content: acc.content.replace(/\s+$/, '') };
+    const text = acc.content.replace(/\s+$/, '');
+    const toolCalls = v1DoneTools(acc);
+    const message = { role: 'assistant', content: toolCalls.length && !text ? null : text };
     if (acc.reasoning) message.reasoning_content = acc.reasoning;
+    if (toolCalls.length) message.tool_calls = toolCalls;
     return json({
       id, object: 'chat.completion', created, model: modelId,
       choices: [{ index: 0, message, logprobs: null, finish_reason: v1Finish(acc, maxTokens) }],
-      usage: v1Usage(acc, chars),
+      usage: v1Usage(acc, promptTokens),
     }, 200, base);
   }
 
@@ -1547,11 +1769,13 @@ async function v1Chat(req, env, ctx, user, base) {
     await send(chunk({ role: 'assistant', content: '' }));
     try {
       for await (const ev of v1Deltas(upstream)) {
-        const [c, r] = v1Take(acc, ev);
+        const [c, r, tc] = v1Take(acc, ev);
         if (r) await send(chunk({ reasoning_content: r }));
         if (c) await send(chunk({ content: c }));
+        if (tc.length) await send(chunk({ tool_calls: tc }));
         if (gone) break;
       }
+      v1DoneTools(acc);
     } catch (e) {
       failed = true;
       console.error('v1 stream failed', String(e && e.message || e).slice(0, 300));
@@ -1560,11 +1784,11 @@ async function v1Chat(req, env, ctx, user, base) {
       await send(data({ error: { message: 'The model failed while answering. Try again.', type: 'server_error', param: null, code: 'upstream_error' } }));
     } else {
       await send(chunk({}, v1Finish(acc, maxTokens)));
-      if (P.includeUsage) await send(data({ id, object: 'chat.completion.chunk', created, model: modelId, choices: [], usage: v1Usage(acc, chars) }));
+      if (P.includeUsage) await send(data({ id, object: 'chat.completion.chunk', created, model: modelId, choices: [], usage: v1Usage(acc, promptTokens) }));
     }
     await send('data: [DONE]\n\n');
     try { await writer.close(); } catch { /* client gone */ }
-    await v1Charge(env, q, acc, chars);
+    await v1Charge(env, q, acc, promptChars);
   })();
   ctx.waitUntil(run);
   return new Response(readable, {
