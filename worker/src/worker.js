@@ -244,7 +244,7 @@ async function listConversations(env, user, url) {
   if (q) {
     const like = '%' + q.replace(/[\\%_]/g, (c) => '\\' + c) + '%';
     const { results } = await env.DB.prepare(`SELECT id, title, model, pinned, project_id, updated_at FROM conversations WHERE user_id = ?1 AND (title LIKE ?2 ESCAPE '\\'
-        OR id IN (SELECT m.conversation_id FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE c.user_id = ?1 AND m.content LIKE ?2 ESCAPE '\\'))
+        OR id IN (SELECT m.conversation_id FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE c.user_id = ?1 AND m.hidden = 0 AND m.content LIKE ?2 ESCAPE '\\'))
         ORDER BY pinned DESC, updated_at DESC LIMIT 100`).bind(user.id, like).all();
     return json({ conversations: results });
   }
@@ -252,11 +252,62 @@ async function listConversations(env, user, url) {
   return json({ conversations: results });
 }
 
+// ---------- versions and branches (W6/W8) ----------
+// Each message points at the previous message on its path (parent_id, '' for the first one).
+// Messages with the same parent and role are versions of each other; hidden = 0 marks the one visible path.
+// Along a path created_at only grows, so the visible rows sorted by (created_at, rowid) are the path in order.
+async function ensureParents(env, convId) {
+  await env.DB.prepare(`UPDATE messages SET parent_id = COALESCE((SELECT p.id FROM messages p WHERE p.conversation_id = messages.conversation_id
+      AND (p.created_at < messages.created_at OR (p.created_at = messages.created_at AND p.rowid < messages.rowid))
+      ORDER BY p.created_at DESC, p.rowid DESC LIMIT 1), '') WHERE conversation_id = ?1 AND parent_id IS NULL`).bind(convId).run();
+}
+function lastVisible(env, convId) {
+  return env.DB.prepare('SELECT id, role, created_at FROM messages WHERE conversation_id = ?1 AND hidden = 0 ORDER BY created_at DESC, rowid DESC LIMIT 1').bind(convId).first();
+}
 async function getConversation(env, user, id) {
   const conv = await ownConv(env, user, id);
   if (!conv) return fail(404, 'NOT_FOUND', 'Chat not found');
-  const { results } = await env.DB.prepare('SELECT id, role, content, reasoning, model, attachments, created_at FROM messages WHERE conversation_id = ?1 ORDER BY created_at, rowid').bind(id).all();
-  return json({ conversation: conv, messages: results.map((m) => ({ ...m, attachments: clientAttachments(m.attachments) })) });
+  return json({ conversation: conv, messages: await visibleMessages(env, id) });
+}
+async function visibleMessages(env, id) {
+  const { results } = await env.DB.prepare('SELECT id, role, content, reasoning, model, attachments, created_at, parent_id FROM messages WHERE conversation_id = ?1 AND hidden = 0 ORDER BY created_at, rowid').bind(id).all();
+  const { results: all } = await env.DB.prepare('SELECT id, role, parent_id FROM messages WHERE conversation_id = ?1 AND parent_id IS NOT NULL ORDER BY created_at, rowid').bind(id).all();
+  const groups = new Map();
+  for (const r of all) {
+    const k = r.parent_id + '\u0000' + r.role;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(r.id);
+  }
+  return results.map(({ parent_id: p, ...m }) => {
+    const g = p == null ? null : groups.get(p + '\u0000' + m.role);
+    const versions = g && g.length > 1 ? { index: g.indexOf(m.id) + 1, count: g.length, ids: g } : null;
+    return { ...m, attachments: clientAttachments(m.attachments), versions };
+  });
+}
+// Show another version of a message: hide the visible one and everything after it, then show the
+// chosen version and, below it, the most recently picked or created reply at each level.
+async function activateVersion(env, user, convId, mid) {
+  const conv = await ownConv(env, user, convId);
+  if (!conv) return fail(404, 'NOT_FOUND', 'Chat not found');
+  await ensureParents(env, convId);
+  const t = await env.DB.prepare('SELECT id, role, parent_id, hidden FROM messages WHERE id = ?1 AND conversation_id = ?2').bind(mid, convId).first();
+  if (!t) return fail(404, 'NOT_FOUND', 'Message not found');
+  if (t.hidden) {
+    const cur = await env.DB.prepare('SELECT created_at, rowid AS rn FROM messages WHERE conversation_id = ?1 AND parent_id = ?2 AND role = ?3 AND hidden = 0 LIMIT 1')
+      .bind(convId, t.parent_id, t.role).first();
+    if (!cur) return fail(409, 'NOT_A_VERSION', 'That version is not available. Reload the chat.');
+    await env.DB.batch([
+      env.DB.prepare('UPDATE messages SET hidden = 1 WHERE conversation_id = ?1 AND hidden = 0 AND (created_at > ?2 OR (created_at = ?2 AND rowid >= ?3))').bind(convId, cur.created_at, cur.rn),
+      env.DB.prepare('UPDATE messages SET picked_at = ?2 WHERE id = ?1').bind(t.id, now()),
+      env.DB.prepare(`WITH RECURSIVE path(id, depth) AS (
+          SELECT ?1, 0
+          UNION ALL
+          SELECT (SELECT c.id FROM messages c WHERE c.conversation_id = ?2 AND c.parent_id = path.id ORDER BY COALESCE(c.picked_at, c.created_at) DESC, c.rowid DESC LIMIT 1), depth + 1
+          FROM path WHERE path.id IS NOT NULL AND depth < 5000
+        ) UPDATE messages SET hidden = 0 WHERE conversation_id = ?2 AND id IN (SELECT id FROM path WHERE id IS NOT NULL)`).bind(t.id, convId),
+    ]);
+  }
+  return json({ conversation: conv, messages: await visibleMessages(env, convId) });
 }
 
 async function patchConversation(req, env, user, id) {
@@ -370,7 +421,7 @@ async function sharePage(env, token) {
       WHERE s.token_hash = ?1 AND s.revoked_at IS NULL`).bind(await sha256hex(token)).first();
   if (!row) return shareNotFound();
   // Snapshot: only messages that existed when the link was created.
-  const { results } = await env.DB.prepare('SELECT role, content, attachments FROM messages WHERE conversation_id = ?1 AND created_at <= ?2 ORDER BY created_at, rowid LIMIT 1000')
+  const { results } = await env.DB.prepare('SELECT role, content, attachments FROM messages WHERE conversation_id = ?1 AND hidden = 0 AND created_at <= ?2 ORDER BY created_at, rowid LIMIT 1000')
     .bind(row.id, row.shared_at).all();
   const date = new Date(row.shared_at).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' });
   const title = row.title || 'Shared chat';
@@ -516,7 +567,7 @@ const EXPORT_DAILY = 20;
 async function exportData(env, user) {
   if ((await bump(env, `u:${user.id}:${today()}:exports`, 1, DAY_TTL)) > EXPORT_DAILY) return fail(429, 'DAILY_LIMIT', 'You have reached today\'s export limit.');
   const { results: convs } = await env.DB.prepare('SELECT id, title, model, pinned, project_id, created_at, updated_at FROM conversations WHERE user_id = ?1 ORDER BY created_at, id').bind(user.id).all();
-  const { results: msgs } = await env.DB.prepare(`SELECT m.conversation_id, m.role, m.content, m.reasoning, m.model, m.attachments, m.created_at FROM messages m
+  const { results: msgs } = await env.DB.prepare(`SELECT m.conversation_id, m.role, m.content, m.reasoning, m.model, m.attachments, m.created_at, m.hidden FROM messages m
       JOIN conversations c ON c.id = m.conversation_id WHERE c.user_id = ?1 ORDER BY m.created_at, m.rowid`).bind(user.id).all();
   const { results: projects } = await env.DB.prepare('SELECT id, name, instructions, created_at, updated_at FROM projects WHERE user_id = ?1 ORDER BY created_at, id').bind(user.id).all();
   const { results: memories } = await env.DB.prepare('SELECT id, content, created_at FROM memories WHERE user_id = ?1 ORDER BY created_at, rowid').bind(user.id).all();
@@ -532,6 +583,8 @@ async function exportData(env, user) {
     if (m.reasoning) o.reasoning = m.reasoning;
     const atts = clientAttachments(m.attachments).map((a) => ({ name: a.name || null, type: a.type || null, size: a.size || null, generated: a.generated }));
     if (atts.length) o.attachments = atts;
+    // Older versions (regenerated replies, edited messages) are kept and marked.
+    if (m.hidden) o.hiddenVersion = true;
     c.messages.push(o);
   }
   const out = {
@@ -793,25 +846,45 @@ async function chat(req, env, ctx, user) {
   }
 
   const atts = regenerate ? [] : await resolveAttachments(env, user, attIn);
+  // Versions (W6/W8): edits and regenerations hide the old messages instead of deleting them.
+  let parentId = '';
+  let hiddenAsst = null;
+  if (body.conversationId) await ensureParents(env, conv.id);
   if (editId) {
-    const m = await env.DB.prepare("SELECT created_at FROM messages WHERE id = ?1 AND conversation_id = ?2 AND role = 'user'").bind(editId, conv.id).first();
+    const m = await env.DB.prepare("SELECT created_at, rowid AS rn, parent_id FROM messages WHERE id = ?1 AND conversation_id = ?2 AND role = 'user' AND hidden = 0").bind(editId, conv.id).first();
     if (!m) return fail(404, 'NOT_FOUND', 'Message not found');
-    await env.DB.prepare('DELETE FROM messages WHERE conversation_id = ?1 AND created_at >= ?2').bind(conv.id, m.created_at).run();
-  }
-  if (regenerate) {
-    await env.DB.prepare("DELETE FROM messages WHERE id = (SELECT id FROM messages WHERE conversation_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1) AND role = 'assistant'").bind(conv.id).run();
+    parentId = m.parent_id || '';
+    await env.DB.prepare('UPDATE messages SET hidden = 1 WHERE conversation_id = ?1 AND hidden = 0 AND (created_at > ?2 OR (created_at = ?2 AND rowid >= ?3))').bind(conv.id, m.created_at, m.rn).run();
+  } else if (regenerate) {
+    const last = await lastVisible(env, conv.id);
+    if (last && last.role === 'assistant') {
+      hiddenAsst = last.id;
+      await env.DB.prepare('UPDATE messages SET hidden = 1 WHERE id = ?1').bind(last.id).run();
+    }
+  } else if (body.conversationId) {
+    const last = await lastVisible(env, conv.id);
+    if (last) parentId = last.id;
   }
   let userMsgId = null;
   let userCreated = now();
+  if (body.conversationId) {
+    // Keep created_at strictly increasing so the visible path sorts as parent -> child.
+    const mx = await env.DB.prepare('SELECT MAX(created_at) AS t FROM messages WHERE conversation_id = ?1').bind(conv.id).first();
+    if (mx && mx.t != null) userCreated = Math.max(userCreated, mx.t + 1);
+  }
   if (!regenerate) {
     userMsgId = rid('m_').slice(0, 26);
-    await env.DB.prepare("INSERT INTO messages (id, conversation_id, role, content, model, attachments, created_at) VALUES (?1, ?2, 'user', ?3, ?4, ?5, ?6)")
-      .bind(userMsgId, conv.id, content, requested.key, atts.length ? JSON.stringify(atts) : null, userCreated).run();
+    await env.DB.prepare("INSERT INTO messages (id, conversation_id, role, content, model, attachments, created_at, parent_id) VALUES (?1, ?2, 'user', ?3, ?4, ?5, ?6, ?7)")
+      .bind(userMsgId, conv.id, content, requested.key, atts.length ? JSON.stringify(atts) : null, userCreated, parentId).run();
   }
-  const { results: desc } = await env.DB.prepare('SELECT role, content, attachments, created_at FROM messages WHERE conversation_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 80').bind(conv.id).all();
+  const { results: desc } = await env.DB.prepare('SELECT id, role, content, attachments, created_at FROM messages WHERE conversation_id = ?1 AND hidden = 0 ORDER BY created_at DESC, rowid DESC LIMIT 80').bind(conv.id).all();
   const rows = desc.reverse();
-  if (!rows.length || rows[rows.length - 1].role !== 'user') return fail(400, 'NOTHING_TO_ANSWER', 'There is no message to answer.');
+  if (!rows.length || rows[rows.length - 1].role !== 'user') {
+    if (hiddenAsst) await env.DB.prepare('UPDATE messages SET hidden = 0 WHERE id = ?1').bind(hiddenAsst).run();
+    return fail(400, 'NOTHING_TO_ANSWER', 'There is no message to answer.');
+  }
   userCreated = Math.max(userCreated, rows[rows.length - 1].created_at);
+  const answerTo = rows[rows.length - 1].id;
 
   const lastAtts = (() => { try { return JSON.parse(rows[rows.length - 1].attachments || '[]') || []; } catch { return []; } })();
   const hasImage = lastAtts.some((a) => String(a.type || '').startsWith('image/'));
@@ -940,8 +1013,11 @@ async function chat(req, env, ctx, user) {
     try {
       if (finalText || reasoning) {
         assistantId = rid('m_').slice(0, 26);
-        await env.DB.prepare("INSERT INTO messages (id, conversation_id, role, content, reasoning, model, created_at) VALUES (?1, ?2, 'assistant', ?3, ?4, ?5, ?6)")
-          .bind(assistantId, conv.id, finalText, reasoning ? reasoning.slice(0, 100000) : null, model.key, t1).run();
+        await env.DB.prepare("INSERT INTO messages (id, conversation_id, role, content, reasoning, model, created_at, parent_id) VALUES (?1, ?2, 'assistant', ?3, ?4, ?5, ?6, ?7)")
+          .bind(assistantId, conv.id, finalText, reasoning ? reasoning.slice(0, 100000) : null, model.key, t1, answerTo).run();
+      } else if (hiddenAsst) {
+        // Nothing new was saved: show the previous reply again.
+        await env.DB.prepare('UPDATE messages SET hidden = 0 WHERE id = ?1').bind(hiddenAsst).run();
       }
       await env.DB.prepare('UPDATE conversations SET updated_at = ?1, model = ?2 WHERE id = ?3').bind(t1, model.key, conv.id).run();
       const neurons = usage && typeof usage.neurons === 'number' ? Math.ceil(usage.neurons) : Math.ceil((contentOut.length + reasoning.length) / 8) + 1;
@@ -1017,13 +1093,16 @@ async function generateImage(req, env, user) {
   await bump(env, `g:${d}:neurons`, 20, DAY_TTL);
   await bump(env, `${uk}:neurons`, 20, DAY_TTL);
 
-  const t = now();
+  await ensureParents(env, conv.id);
+  const prev = await lastVisible(env, conv.id);
+  const mx = await env.DB.prepare('SELECT MAX(created_at) AS t FROM messages WHERE conversation_id = ?1').bind(conv.id).first();
+  const t = Math.max(now(), mx && mx.t != null ? mx.t + 1 : 0);
   const um = { id: rid('m_').slice(0, 26), role: 'user', content: prompt, model: 'image', attachments: [], created_at: t, reasoning: null };
   const att = { key, name: 'quanty-image.jpg', type: 'image/jpeg', size: bytes.length, generated: true };
   const am = { id: rid('m_').slice(0, 26), role: 'assistant', content: `Here is the image for: "${prompt.slice(0, 300)}"`, model: 'image', attachments: [att], created_at: t + 1, reasoning: null };
   await env.DB.batch([
-    env.DB.prepare("INSERT INTO messages (id, conversation_id, role, content, model, created_at) VALUES (?1, ?2, 'user', ?3, 'image', ?4)").bind(um.id, conv.id, prompt, t),
-    env.DB.prepare("INSERT INTO messages (id, conversation_id, role, content, model, attachments, created_at) VALUES (?1, ?2, 'assistant', ?3, 'image', ?4, ?5)").bind(am.id, conv.id, am.content, JSON.stringify([att]), t + 1),
+    env.DB.prepare("INSERT INTO messages (id, conversation_id, role, content, model, created_at, parent_id) VALUES (?1, ?2, 'user', ?3, 'image', ?4, ?5)").bind(um.id, conv.id, prompt, t, prev ? prev.id : ''),
+    env.DB.prepare("INSERT INTO messages (id, conversation_id, role, content, model, attachments, created_at, parent_id) VALUES (?1, ?2, 'assistant', ?3, 'image', ?4, ?5, ?6)").bind(am.id, conv.id, am.content, JSON.stringify([att]), t + 1, um.id),
     env.DB.prepare('UPDATE conversations SET updated_at = ?1 WHERE id = ?2').bind(t + 1, conv.id),
   ]);
   return json({ conversationId: conv.id, title: conv.title, isNew: !!conv.isNew, messages: [um, am] });
@@ -1982,6 +2061,8 @@ async function handle(req, env, ctx) {
     if (method === 'PATCH') return patchConversation(req, env, user, cm[1]);
     if (method === 'DELETE') return deleteConversation(env, ctx, user, cm[1]);
   }
+  const vm = path.match(/^\/api\/conversations\/([A-Za-z0-9_]{1,40})\/messages\/([A-Za-z0-9_]{1,40})\/activate$/);
+  if (vm && method === 'POST') return activateVersion(env, user, vm[1], vm[2]);
   if (path === '/api/conversations' && method === 'DELETE') return clearConversations(req, env, ctx, user);
   if (path === '/api/export' && method === 'GET') return exportData(env, user);
   if (path === '/api/projects' && method === 'GET') return listProjects(env, user);

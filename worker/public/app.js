@@ -301,7 +301,53 @@
     return {
       id: m.id || null, role: m.role, content: m.content || '', reasoning: m.reasoning || '',
       model: m.model || '', attachments: Array.isArray(m.attachments) ? m.attachments : [], created_at: m.created_at,
+      versions: m.versions && m.versions.count > 1 && Array.isArray(m.versions.ids) ? m.versions : null,
     };
+  }
+
+  // Versions (W6/W8): after a regenerate or edit, pick up the new "i/n" counters from the server.
+  async function syncVersions(convId, seq) {
+    try {
+      const data = await apiJson('/api/conversations/' + encodeURIComponent(convId));
+      if (seq !== S.seq || S.convId !== convId || S.busy) return;
+      const byId = new Map((data.messages || []).map((m) => [m.id, normalize(m)]));
+      for (const m of S.messages) if (m.id && byId.has(m.id)) m.versions = byId.get(m.id).versions;
+      refreshActions();
+    } catch { /* counters only; the chat still works */ }
+  }
+  let verBusy = false;
+  async function switchVersion(m, dir) {
+    const v = m.versions;
+    if (!v || S.busy || verBusy || !S.convId) return;
+    const target = v.ids[v.index - 1 + dir];
+    if (!target) return;
+    verBusy = true;
+    const seq = S.seq;
+    const convId = S.convId;
+    try {
+      const data = await apiJson(`/api/conversations/${encodeURIComponent(convId)}/messages/${encodeURIComponent(target)}/activate`, { method: 'POST', body: {} });
+      if (seq !== S.seq || S.convId !== convId) return;
+      stopAudio();
+      S.messages = (data.messages || []).map(normalize);
+      const y = E.thread.scrollTop;
+      renderMessages();
+      E.thread.scrollTop = y;
+    } catch (e) {
+      if (e.status !== 401) toast(e.status === 409 ? 'That version is no longer available.' : e.message, true);
+      if (e.status === 409 && seq === S.seq) openConv(convId, false);
+    } finally { verBusy = false; }
+  }
+  function versionPager(m) {
+    const v = m.versions;
+    const box = el('div', 'ver');
+    const prev = iconBtn('left', 'Previous version', () => switchVersion(m, -1));
+    const next = iconBtn('right', 'Next version', () => switchVersion(m, 1));
+    prev.disabled = v.index <= 1 || S.busy;
+    next.disabled = v.index >= v.count || S.busy;
+    const n = el('span', 'ver-n', `${v.index}/${v.count}`);
+    n.setAttribute('aria-label', `Version ${v.index} of ${v.count}`);
+    box.append(prev, n, next);
+    return box;
   }
 
   // ---------- sidebar ----------
@@ -1156,6 +1202,7 @@
       const a = m._el.acts;
       a.textContent = '';
       if (m.streaming || m.imgLoading) continue;
+      if (m.versions && m.id) a.append(versionPager(m));
       if (m.role === 'user') {
         if (m.content) a.append(iconBtn('copy', 'Copy', (e) => copyText(m.content, e.currentTarget)));
         if (m.content) a.append(iconBtn('bookmark', 'Save to memory', () => openMemDlg(m.content)));
@@ -1408,6 +1455,8 @@
     } finally {
       if (S.abort === ctrl) S.abort = null;
       setBusy(false);
+      // A regenerate or edit adds a version: fetch the new "i/n" counters once the stream has ended.
+      if ((regenerate || editId) && gotMeta && seq === S.seq && S.convId) syncVersions(S.convId, seq);
     }
   }
 

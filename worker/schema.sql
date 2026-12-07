@@ -39,9 +39,15 @@ CREATE TABLE IF NOT EXISTS messages (
   reasoning TEXT,
   model TEXT,
   attachments TEXT,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  -- Versions/branches (0007): previous message on the path ('' = first), hidden = off the visible path,
+  -- picked_at = when this version was last chosen in the pager.
+  parent_id TEXT,
+  hidden INTEGER NOT NULL DEFAULT 0,
+  picked_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_msg_conv_created ON messages(conversation_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_msg_conv_parent ON messages(conversation_id, parent_id);
 
 -- Counters: per-user daily usage, global daily usage, login attempt buckets
 CREATE TABLE IF NOT EXISTS counters (

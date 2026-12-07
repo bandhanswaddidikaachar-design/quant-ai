@@ -219,6 +219,11 @@ kbd.kbd{font:11px var(--mono);color:var(--fg3);margin-left:auto}
 .msg:hover .acts,.msg.last .acts,.msg .acts:focus-within{opacity:1}
 @media (hover:none){.msg .acts{opacity:1}}
 .acts .label{font-size:12px;margin-left:6px;color:var(--fg3)}
+.ver{display:inline-flex;align-items:center;margin-right:2px}
+.ver .icon-btn.sm{width:26px;height:26px}
+.ver .icon-btn.sm .ic{width:15px;height:15px}
+.ver-n{font-size:12px;min-width:28px;text-align:center;font-variant-numeric:tabular-nums;color:var(--fg2)}
+.msg.user .acts{justify-content:flex-end}
 .err-box{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:8px;padding:10px 14px;border-radius:var(--r2);background:color-mix(in srgb,var(--danger) 10%,transparent);border:1px solid color-mix(in srgb,var(--danger) 35%,transparent);color:var(--fg);font-size:14px}
 .err-box .btn{height:30px;padding:0 12px;font-size:13px}
 .dots{display:inline-flex;gap:5px;padding:10px 2px}
