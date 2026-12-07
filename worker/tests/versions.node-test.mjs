@@ -219,3 +219,59 @@ test('migration 0007 backfills parents in order', async () => {
   const rows = db.prepare('SELECT id, parent_id, hidden FROM messages ORDER BY id').all().map((r) => [r.id, r.parent_id, r.hidden]);
   assert.deepEqual(rows, [['a1', '', 0], ['a2', 'a1', 0], ['a3', 'a2', 0], ['b1', '', 0]]);
 });
+
+// ---------- W7 feedback (shares the harness above) ----------
+const rate = (env, mid, body, as = 'uA') => call(env, 'PUT', `/api/messages/${mid}/feedback`, { as, body });
+
+test('feedback: thumbs up/down, reason kept with thumbs down, clear, export', async () => {
+  const { env, db, conv } = setup();
+  conv('c1', 'uA');
+  await chat(env, { content: 'zebra' });
+  const [u, a] = await visible(env);
+  assert.equal(a.feedback, null);
+
+  let r = await rate(env, a.id, { value: 1 });
+  assert.deepEqual([r.status, r.data], [200, { feedback: 1, feedbackReason: null }]);
+  r = await rate(env, a.id, { value: -1, reason: '  Not accurate:\u0000 wrong\tdate ' + 'x'.repeat(600) });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.feedbackReason.length, 500);
+  assert.ok(r.data.feedbackReason.startsWith('Not accurate: wrong date x'));
+  r = await rate(env, a.id, { value: -1 });
+  assert.ok(r.data.feedbackReason.startsWith('Not accurate'), 'thumbs down again keeps the reason');
+  let [, a2] = await visible(env);
+  assert.equal(a2.feedback, -1);
+  assert.ok(a2.feedbackReason.startsWith('Not accurate'));
+  assert.equal(a2.feedback_reason, undefined);
+
+  const ex = JSON.parse((await call(env, 'GET', '/api/export', { as: 'uA' })).text).conversations[0].messages;
+  assert.equal(ex[1].feedback, 'down');
+  assert.ok(ex[1].feedbackReason.startsWith('Not accurate'));
+  assert.equal(ex[0].feedback, undefined);
+
+  r = await rate(env, a.id, { value: 0 });
+  assert.deepEqual(r.data, { feedback: null, feedbackReason: null });
+  const row = db.prepare('SELECT feedback, feedback_reason, feedback_at FROM messages WHERE id = ?').get(a.id);
+  assert.deepEqual({ ...row }, { feedback: null, feedback_reason: null, feedback_at: null });
+
+  assert.equal((await rate(env, u.id, { value: 1 })).status, 400, 'user messages cannot be rated');
+  assert.equal((await rate(env, a.id, { value: 2 })).status, 400);
+  assert.equal((await rate(env, a.id, { value: -1, reason: 5 })).status, 400);
+  assert.equal((await rate(env, a.id, { value: 1 }, 'uB')).status, 404, 'other user');
+  assert.equal((await rate(env, 'm_nope', { value: 1 })).status, 404);
+  assert.equal((await call(env, 'PUT', `/api/messages/${a.id}/feedback`, { body: { value: 1 } })).status, 401);
+});
+
+test('feedback: daily limit and removal with the chat', async () => {
+  const { env, db, conv } = setup();
+  conv('c1', 'uA');
+  await chat(env, { content: 'zebra' });
+  const [, a] = await visible(env);
+  db.prepare('INSERT INTO counters (k, n, expires_at) VALUES (?, ?, ?)').run(`u:uA:${new Date().toISOString().slice(0, 10)}:feedback`, 500, Date.now() + 86_400_000);
+  assert.equal((await rate(env, a.id, { value: 1 })).status, 429);
+  assert.equal(db.prepare('SELECT feedback FROM messages WHERE id = ?').get(a.id).feedback, null);
+
+  db.prepare('DELETE FROM counters').run();
+  assert.equal((await rate(env, a.id, { value: -1, reason: 'Too long' })).status, 200);
+  assert.equal((await call(env, 'DELETE', '/api/conversations/c1', { as: 'uA' })).status, 200);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM messages WHERE feedback IS NOT NULL').get().n, 0);
+});

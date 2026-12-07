@@ -302,7 +302,92 @@
       id: m.id || null, role: m.role, content: m.content || '', reasoning: m.reasoning || '',
       model: m.model || '', attachments: Array.isArray(m.attachments) ? m.attachments : [], created_at: m.created_at,
       versions: m.versions && m.versions.count > 1 && Array.isArray(m.versions.ids) ? m.versions : null,
+      feedback: m.feedback === 1 || m.feedback === -1 ? m.feedback : null, feedbackReason: m.feedbackReason || null,
     };
+  }
+
+  // Feedback (W7): thumbs up/down per reply; thumbs down offers an optional reason.
+  const FB_REASONS = ['Not accurate', 'Not helpful', 'Did not follow instructions', 'Too long', 'Unsafe or harmful'];
+  async function setFeedback(m, value, reason) {
+    if (!m.id || m.fbBusy) return;
+    const before = [m.feedback, m.feedbackReason];
+    m.fbBusy = true;
+    m.feedback = value || null;
+    if (value !== -1) m.feedbackReason = null;
+    refreshActions();
+    try {
+      const body = { value };
+      if (reason !== undefined) body.reason = reason;
+      const r = await apiJson('/api/messages/' + encodeURIComponent(m.id) + '/feedback', { method: 'PUT', body });
+      m.feedback = r.feedback;
+      m.feedbackReason = r.feedbackReason;
+      return true;
+    } catch (e) {
+      [m.feedback, m.feedbackReason] = before;
+      if (e.status !== 401) toast(e.message, true);
+      return false;
+    } finally { m.fbBusy = false; refreshActions(); }
+  }
+  function closeFbPanel(m) {
+    if (m._el && m._el.fb) { m._el.fb.remove(); m._el.fb = null; }
+  }
+  function openFbPanel(m) {
+    closeFbPanel(m);
+    const box = el('form', 'fb-panel');
+    box.setAttribute('aria-label', 'Tell us what went wrong');
+    const head = el('div', 'fb-head');
+    head.append(el('span', '', 'What went wrong? (optional)'), iconBtn('x', 'Close', () => closeFbPanel(m)));
+    const chips = el('div', 'fb-chips');
+    let picked = '';
+    for (const r of FB_REASONS) {
+      const c = el('button', 'chip-btn', r);
+      c.type = 'button';
+      c.setAttribute('aria-pressed', 'false');
+      c.addEventListener('click', () => {
+        picked = picked === r ? '' : r;
+        for (const x of chips.children) x.setAttribute('aria-pressed', String(x.textContent === picked));
+      });
+      chips.append(c);
+    }
+    const ta = el('textarea', 'fb-text');
+    ta.rows = 2;
+    ta.maxLength = 450;
+    ta.placeholder = 'Add details';
+    ta.setAttribute('aria-label', 'Details');
+    const row = el('div', 'fb-row');
+    const sub = el('button', 'btn primary', 'Send');
+    sub.type = 'submit';
+    row.append(sub);
+    box.append(head, chips, ta, row);
+    box.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const text = ta.value.trim();
+      const reason = [picked, text].filter(Boolean).join(': ').slice(0, 500);
+      if (!reason) { closeFbPanel(m); return; }
+      sub.disabled = true;
+      if (await setFeedback(m, -1, reason)) { closeFbPanel(m); toast('Thanks for the feedback.'); }
+      else sub.disabled = false;
+    });
+    box.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); closeFbPanel(m); } });
+    m._el.acts.after(box);
+    m._el.fb = box;
+    chips.firstChild.focus();
+  }
+  function feedbackBtns(m) {
+    const up = iconBtn('thumb-up', 'Good response', async () => {
+      closeFbPanel(m);
+      await setFeedback(m, m.feedback === 1 ? 0 : 1);
+    });
+    const down = iconBtn('thumb-down', 'Bad response', async () => {
+      if (m.feedback === -1) { closeFbPanel(m); await setFeedback(m, 0); return; }
+      if (await setFeedback(m, -1)) openFbPanel(m);
+    });
+    up.setAttribute('aria-pressed', String(m.feedback === 1));
+    down.setAttribute('aria-pressed', String(m.feedback === -1));
+    up.classList.toggle('on', m.feedback === 1);
+    down.classList.toggle('on', m.feedback === -1);
+    up.disabled = down.disabled = !!m.fbBusy;
+    return [up, down];
   }
 
   // Versions (W6/W8): after a regenerate or edit, pick up the new "i/n" counters from the server.
@@ -1216,6 +1301,7 @@
           if (S.audioMsg === m) sp.classList.add('on');
           a.append(sp);
         }
+        if (m.id && (m.content || m.model === 'image') && !m.error) a.append(...feedbackBtns(m));
         if (m.model === 'image') {
           const img = (m.attachments || []).find((x) => x.key);
           if (img) a.append(iconBtn('download', 'Download image', () => { const l = el('a'); l.href = mediaUrl(img.key); l.download = img.name || 'quanty-image.jpg'; document.body.append(l); l.click(); l.remove(); }));

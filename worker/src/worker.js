@@ -270,7 +270,7 @@ async function getConversation(env, user, id) {
   return json({ conversation: conv, messages: await visibleMessages(env, id) });
 }
 async function visibleMessages(env, id) {
-  const { results } = await env.DB.prepare('SELECT id, role, content, reasoning, model, attachments, created_at, parent_id FROM messages WHERE conversation_id = ?1 AND hidden = 0 ORDER BY created_at, rowid').bind(id).all();
+  const { results } = await env.DB.prepare('SELECT id, role, content, reasoning, model, attachments, created_at, parent_id, feedback, feedback_reason FROM messages WHERE conversation_id = ?1 AND hidden = 0 ORDER BY created_at, rowid').bind(id).all();
   const { results: all } = await env.DB.prepare('SELECT id, role, parent_id FROM messages WHERE conversation_id = ?1 AND parent_id IS NOT NULL ORDER BY created_at, rowid').bind(id).all();
   const groups = new Map();
   for (const r of all) {
@@ -278,11 +278,35 @@ async function visibleMessages(env, id) {
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push(r.id);
   }
-  return results.map(({ parent_id: p, ...m }) => {
+  return results.map(({ parent_id: p, feedback_reason: fr, ...m }) => {
     const g = p == null ? null : groups.get(p + '\u0000' + m.role);
     const versions = g && g.length > 1 ? { index: g.indexOf(m.id) + 1, count: g.length, ids: g } : null;
-    return { ...m, attachments: clientAttachments(m.attachments), versions };
+    return { ...m, feedback: m.feedback ?? null, feedbackReason: fr || null, attachments: clientAttachments(m.attachments), versions };
   });
+}
+
+// ---------- feedback (W7) ----------
+const FEEDBACK_DAILY = 500;
+// PUT /api/messages/:id/feedback { value: 1 | -1 | 0, reason? }. 0 (or null) clears it.
+async function putFeedback(req, env, user, mid) {
+  const b = await readJson(req, 4000);
+  const v = b.value === 1 || b.value === -1 ? b.value : b.value === 0 || b.value === null ? null : undefined;
+  if (v === undefined) return fail(400, 'BAD_REQUEST', 'value must be 1, -1 or 0.');
+  if (b.reason != null && typeof b.reason !== 'string') return fail(400, 'BAD_REQUEST', 'reason must be text.');
+  const m = await env.DB.prepare('SELECT m.id, m.role, m.feedback_reason FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE m.id = ?1 AND c.user_id = ?2')
+    .bind(mid, user.id).first();
+  if (!m) return fail(404, 'NOT_FOUND', 'Message not found');
+  if (m.role !== 'assistant') return fail(400, 'NOT_ASSISTANT', 'Only Quanty replies can be rated.');
+  if ((await bump(env, `u:${user.id}:${today()}:feedback`, 1, DAY_TTL)) > FEEDBACK_DAILY) return fail(429, 'DAILY_LIMIT', 'You have reached today\'s feedback limit.');
+  // A reason only goes with thumbs down. Sending -1 again without a reason keeps the one already given.
+  let reason = null;
+  if (v === -1) {
+    reason = typeof b.reason === 'string'
+      ? b.reason.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').replace(/[ \t]+/g, ' ').trim().slice(0, 500) || null
+      : m.feedback_reason || null;
+  }
+  await env.DB.prepare('UPDATE messages SET feedback = ?1, feedback_reason = ?2, feedback_at = ?3 WHERE id = ?4').bind(v, reason, v == null ? null : now(), m.id).run();
+  return json({ feedback: v, feedbackReason: reason });
 }
 // Show another version of a message: hide the visible one and everything after it, then show the
 // chosen version and, below it, the most recently picked or created reply at each level.
@@ -567,7 +591,7 @@ const EXPORT_DAILY = 20;
 async function exportData(env, user) {
   if ((await bump(env, `u:${user.id}:${today()}:exports`, 1, DAY_TTL)) > EXPORT_DAILY) return fail(429, 'DAILY_LIMIT', 'You have reached today\'s export limit.');
   const { results: convs } = await env.DB.prepare('SELECT id, title, model, pinned, project_id, created_at, updated_at FROM conversations WHERE user_id = ?1 ORDER BY created_at, id').bind(user.id).all();
-  const { results: msgs } = await env.DB.prepare(`SELECT m.conversation_id, m.role, m.content, m.reasoning, m.model, m.attachments, m.created_at, m.hidden FROM messages m
+  const { results: msgs } = await env.DB.prepare(`SELECT m.conversation_id, m.role, m.content, m.reasoning, m.model, m.attachments, m.created_at, m.hidden, m.feedback, m.feedback_reason FROM messages m
       JOIN conversations c ON c.id = m.conversation_id WHERE c.user_id = ?1 ORDER BY m.created_at, m.rowid`).bind(user.id).all();
   const { results: projects } = await env.DB.prepare('SELECT id, name, instructions, created_at, updated_at FROM projects WHERE user_id = ?1 ORDER BY created_at, id').bind(user.id).all();
   const { results: memories } = await env.DB.prepare('SELECT id, content, created_at FROM memories WHERE user_id = ?1 ORDER BY created_at, rowid').bind(user.id).all();
@@ -585,6 +609,8 @@ async function exportData(env, user) {
     if (atts.length) o.attachments = atts;
     // Older versions (regenerated replies, edited messages) are kept and marked.
     if (m.hidden) o.hiddenVersion = true;
+    if (m.feedback === 1 || m.feedback === -1) o.feedback = m.feedback === 1 ? 'up' : 'down';
+    if (m.feedback_reason) o.feedbackReason = m.feedback_reason;
     c.messages.push(o);
   }
   const out = {
@@ -2063,6 +2089,8 @@ async function handle(req, env, ctx) {
   }
   const vm = path.match(/^\/api\/conversations\/([A-Za-z0-9_]{1,40})\/messages\/([A-Za-z0-9_]{1,40})\/activate$/);
   if (vm && method === 'POST') return activateVersion(env, user, vm[1], vm[2]);
+  const fm = path.match(/^\/api\/messages\/([A-Za-z0-9_]{1,40})\/feedback$/);
+  if (fm && method === 'PUT') return putFeedback(req, env, user, fm[1]);
   if (path === '/api/conversations' && method === 'DELETE') return clearConversations(req, env, ctx, user);
   if (path === '/api/export' && method === 'GET') return exportData(env, user);
   if (path === '/api/projects' && method === 'GET') return listProjects(env, user);

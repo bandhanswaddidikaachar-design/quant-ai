@@ -224,6 +224,13 @@ kbd.kbd{font:11px var(--mono);color:var(--fg3);margin-left:auto}
 .ver .icon-btn.sm .ic{width:15px;height:15px}
 .ver-n{font-size:12px;min-width:28px;text-align:center;font-variant-numeric:tabular-nums;color:var(--fg2)}
 .msg.user .acts{justify-content:flex-end}
+.fb-panel{margin-top:8px;padding:12px;border:1px solid var(--line2);border-radius:var(--r2);background:var(--bg2);display:flex;flex-direction:column;gap:10px;max-width:560px}
+.fb-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13.5px;color:var(--fg2)}
+.fb-chips{display:flex;flex-wrap:wrap;gap:6px}
+.fb-text{width:100%;resize:vertical;min-height:52px;background:var(--bg);border:1px solid var(--line2);border-radius:var(--r2);padding:8px 10px;font-size:14px;outline:none}
+.fb-text:focus{border-color:color-mix(in srgb,var(--fg3) 60%,transparent)}
+.fb-row{display:flex;justify-content:flex-end}
+.fb-row .btn{height:34px}
 .err-box{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:8px;padding:10px 14px;border-radius:var(--r2);background:color-mix(in srgb,var(--danger) 10%,transparent);border:1px solid color-mix(in srgb,var(--danger) 35%,transparent);color:var(--fg);font-size:14px}
 .err-box .btn{height:30px;padding:0 12px;font-size:13px}
 .dots{display:inline-flex;gap:5px;padding:10px 2px}

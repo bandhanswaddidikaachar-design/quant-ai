@@ -44,7 +44,11 @@ CREATE TABLE IF NOT EXISTS messages (
   -- picked_at = when this version was last chosen in the pager.
   parent_id TEXT,
   hidden INTEGER NOT NULL DEFAULT 0,
-  picked_at INTEGER
+  picked_at INTEGER,
+  -- Feedback (0008): 1 = thumbs up, -1 = thumbs down, NULL = none; optional reason for thumbs down.
+  feedback INTEGER,
+  feedback_reason TEXT,
+  feedback_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_msg_conv_created ON messages(conversation_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_msg_conv_parent ON messages(conversation_id, parent_id);
