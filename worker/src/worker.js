@@ -14,7 +14,8 @@ const MODELS = [
   { key: 'open', id: '@cf/openai/gpt-oss-120b', name: 'Quanty Open', engine: 'gpt-oss-120b', desc: 'Open-weight reasoning model from OpenAI.', reasoning: 'always', vision: false, maxTokens: 8192 },
   { key: 'vision', id: '@cf/google/gemma-4-26b-a4b-it', name: 'Quanty Vision', engine: 'Gemma 4 26B', desc: 'Careful reading of images, screenshots and charts.', reasoning: 'always', vision: true, maxTokens: 4096 },
 ];
-const MODEL_BY_KEY = Object.fromEntries(MODELS.map((m) => [m.key, m]));
+// Null prototype so lookups like MODEL_BY_KEY['constructor'] return undefined.
+const MODEL_BY_KEY = Object.assign(Object.create(null), Object.fromEntries(MODELS.map((m) => [m.key, m])));
 // Accepts a bare key ("pro"), the current public id ("quanty-pro") or the
 // pre-rebrand id ("quanti-pro") and returns the bare key. Anything else is
 // returned unchanged so callers keep their existing validation.
