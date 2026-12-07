@@ -1,19 +1,28 @@
-/* Quanti AI web client. No framework, no inline scripts (strict CSP). */
+/* Quanty web client. No framework, no inline scripts (strict CSP). */
 (() => {
   'use strict';
   const $ = (id) => document.getElementById(id);
-  const MD = globalThis.QuantiMD;
+  const MD = globalThis.QuantyMD || globalThis.QuantiMD;
   const NS = 'http://www.w3.org/2000/svg';
   const MAX_FILES = 8;
   const MAX_FILE = 10 * 1024 * 1024;
   const coarse = () => matchMedia('(pointer:coarse)').matches;
+
+  // One-time move of pre-rebrand localStorage keys (quanti.*) to quanty.*.
+  // An existing quanty.* value always wins; the old key is removed either way.
+  for (const k of ['theme', 'reason']) {
+    const old = lsGet('quanti.' + k);
+    if (old === null) continue;
+    if (lsGet('quanty.' + k) === null) lsSet('quanty.' + k, old);
+    lsSet('quanti.' + k, null);
+  }
 
   const S = {
     user: null, settings: {}, models: [], model: null,
     convs: [], convId: null, messages: [], loading: false,
     busy: false, imgBusy: false, abort: null, seq: 0,
     pending: [], editId: null, imageMode: false,
-    reason: lsGet('quanti.reason') === '1', search: '',
+    reason: lsGet('quanty.reason') === '1', search: '',
     rec: null, recTimer: 0, audio: null, audioMsg: null,
     pvHtml: '', pvCode: '', menuConv: null,
     projects: [], projId: null, mem: null,
@@ -71,7 +80,10 @@
     return (n / 1048576).toFixed(1) + ' MB';
   }
   function mediaUrl(key) { return '/media/' + String(key).split('/').map(encodeURIComponent).join('/'); }
-  function modelByKey(k) { return S.models.find((m) => m.key === k) || null; }
+  function modelByKey(k) {
+    const bare = typeof k === 'string' ? k.replace(/^quant[iy]-/, '') : k;
+    return S.models.find((m) => m.key === k || m.key === bare) || null;
+  }
   function modelLabel(k) { if (k === 'image') return 'Image'; const m = modelByKey(k); return m ? m.name : ''; }
   function firstName() { const n = (S.user && (S.user.displayName || S.user.handle)) || ''; return n.split(/\s+/)[0] || ''; }
   async function copyText(text, btn) {
@@ -106,7 +118,7 @@
   async function api(path, opts = {}) {
     const method = opts.method || 'GET';
     const headers = { ...(opts.headers || {}) };
-    if (method !== 'GET' && method !== 'HEAD') headers['x-quanti'] = '1';
+    if (method !== 'GET' && method !== 'HEAD') headers['x-quanty'] = '1';
     let body = opts.body;
     if (body !== undefined && !opts.raw) { headers['content-type'] = 'application/json'; body = JSON.stringify(body); }
     return fetch(path, { method, headers, body, signal: opts.signal, credentials: 'same-origin', cache: 'no-store' });
@@ -142,8 +154,8 @@
     const dark = t === 'dark' || (t !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
     $('themeColor').setAttribute('content', dark ? '#0b0d12' : '#ffffff');
   }
-  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme(lsGet('quanti.theme') || 'system'));
-  applyTheme(lsGet('quanti.theme') || 'system');
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme(lsGet('quanty.theme') || 'system'));
+  applyTheme(lsGet('quanty.theme') || 'system');
 
   // ---------- boot & auth ----------
   async function boot() {
@@ -156,7 +168,7 @@
       if (!me.ok) throw await errorFrom(me);
       onSignedIn(await me.json());
     } catch (e) {
-      E.splashMsg.textContent = 'Quanti could not load. ' + (navigator.onLine ? 'Please try again.' : 'You are offline.');
+      E.splashMsg.textContent = 'Quanty could not load. ' + (navigator.onLine ? 'Please try again.' : 'You are offline.');
       E.splashRetry.hidden = false;
     }
   }
@@ -225,7 +237,7 @@
 
   function setTitle() {
     const c = S.convs.find((x) => x.id === S.convId);
-    document.title = c && c.title && c.title !== 'New chat' ? c.title + ' · Quanti' : 'Quanti AI';
+    document.title = c && c.title && c.title !== 'New chat' ? c.title + ' · Quanty' : 'Quanty';
     syncShareBtn();
   }
   function syncShareBtn() { $('shareTop').hidden = !S.convId; }
@@ -475,14 +487,14 @@
   async function exportConv(c) {
     try {
       const msgs = c.id === S.convId && !S.loading ? S.messages : (await apiJson('/api/conversations/' + c.id)).messages.map(normalize);
-      let md = `# ${c.title || 'Quanti chat'}\n\n`;
+      let md = `# ${c.title || 'Quanty chat'}\n\n`;
       for (const m of msgs) {
-        md += m.role === 'user' ? '## You\n\n' : `## Quanti${m.model ? ' (' + modelLabel(m.model) + ')' : ''}\n\n`;
+        md += m.role === 'user' ? '## You\n\n' : `## Quanty${m.model ? ' (' + modelLabel(m.model) + ')' : ''}\n\n`;
         if (m.content) md += m.content + '\n\n';
         for (const a of m.attachments || []) md += `- Attachment: ${a.name || 'file'}\n`;
         if ((m.attachments || []).length) md += '\n';
       }
-      const name = (c.title || 'quanti-chat').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-').slice(0, 60) || 'quanti-chat';
+      const name = (c.title || 'quanty-chat').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-').slice(0, 60) || 'quanty-chat';
       download(name + '.md', md);
     } catch (e) { toast(e.message, true); }
   }
@@ -605,7 +617,7 @@
 
   // ---------- model picker ----------
   function renderModelMenu() {
-    E.modelName.textContent = S.imageMode ? 'Quanti Image' : (S.model ? S.model.name : 'Quanti');
+    E.modelName.textContent = S.imageMode ? 'Quanty Image' : (S.model ? S.model.name : 'Quanty');
     const menu = E.modelMenu;
     menu.textContent = '';
     for (const m of S.models) {
@@ -670,7 +682,7 @@
     E.thinkBtn.hidden = !canThink;
     E.thinkBtn.setAttribute('aria-pressed', String(!!S.reason));
     E.attachBtn.disabled = S.imageMode;
-    E.input.placeholder = S.imageMode ? 'Describe an image to create' : S.editId ? 'Edit your message' : 'Message ' + (m ? m.name : 'Quanti');
+    E.input.placeholder = S.imageMode ? 'Describe an image to create' : S.editId ? 'Edit your message' : 'Message ' + (m ? m.name : 'Quanty');
     renderPending();
     updateSend();
   }
@@ -707,7 +719,7 @@
   E.sendBtn.addEventListener('click', () => { if (S.abort) stop(); else if (!S.busy) send(); });
   E.thinkBtn.addEventListener('click', () => {
     S.reason = !S.reason;
-    lsSet('quanti.reason', S.reason ? '1' : '0');
+    lsSet('quanty.reason', S.reason ? '1' : '0');
     updateComposer();
   });
   E.imageBtn.addEventListener('click', () => { setImageMode(!S.imageMode); E.input.focus(); });
@@ -828,7 +840,7 @@
       box.append(d);
     }
     const hasImg = S.pending.some((p) => /^image\//.test(p.type));
-    if (hasImg && S.model && !S.model.vision) box.append(el('div', 'note', 'Replies about images come from Quanti Fast, which can see images.'));
+    if (hasImg && S.model && !S.model.vision) box.append(el('div', 'note', 'Replies about images come from Quanty Fast, which can see images.'));
     box.hidden = !box.childNodes.length;
   }
 
@@ -1003,7 +1015,7 @@
       logo.src = '/icon.svg';
       logo.alt = '';
       const route = el('span', 'route');
-      head.append(logo, el('b', '', 'Quanti'), route);
+      head.append(logo, el('b', '', 'Quanty'), route);
       root.append(head);
       m._el.route = route;
       if (m.imgLoading) {
@@ -1125,7 +1137,7 @@
         }
         if (m.model === 'image') {
           const img = (m.attachments || []).find((x) => x.key);
-          if (img) a.append(iconBtn('download', 'Download image', () => { const l = el('a'); l.href = mediaUrl(img.key); l.download = img.name || 'quanti-image.jpg'; document.body.append(l); l.click(); l.remove(); }));
+          if (img) a.append(iconBtn('download', 'Download image', () => { const l = el('a'); l.href = mediaUrl(img.key); l.download = img.name || 'quanty-image.jpg'; document.body.append(l); l.click(); l.remove(); }));
         } else if (m === last && !S.busy && S.convId) {
           a.append(iconBtn('refresh', 'Regenerate', () => send({ regenerate: true })));
         }
@@ -1442,7 +1454,7 @@
     const html = S.pvHtml;
     f.addEventListener('load', function once() {
       f.removeEventListener('load', once);
-      f.contentWindow.postMessage({ type: 'quanti-preview', html }, '*');
+      f.contentWindow.postMessage({ type: 'quanty-preview', html }, '*');
     });
     E.pvFrame.append(f);
   }
@@ -1475,7 +1487,7 @@
     $('stName').textContent = name;
     $('stEmail').textContent = u.email || (u.handle ? u.handle + '@quantmail.in' : '');
     $('stAcctEmail').textContent = $('stEmail').textContent.trim() || 'your email';
-    st.theme.value = lsGet('quanti.theme') || 'system';
+    st.theme.value = lsGet('quanty.theme') || 'system';
     st.model.textContent = '';
     for (const m of S.models) {
       const o = el('option', '', m.name);
@@ -1494,7 +1506,7 @@
     try {
       const u = await apiJson('/api/usage');
       st.usage.textContent = '';
-      const rows = [['Messages', 'messages'], ['Quanti Think', 'think'], ['Images', 'images'], ['Voice', 'voice'], ['Compute', 'compute']];
+      const rows = [['Messages', 'messages'], ['Quanty Think', 'think'], ['Images', 'images'], ['Voice', 'voice'], ['Compute', 'compute']];
       for (const [label, k] of rows) {
         const used = (u.used && u.used[k]) || 0;
         const lim = (u.limits && u.limits[k]) || 0;
@@ -1511,7 +1523,7 @@
   }
   st.theme.addEventListener('change', () => {
     const v = st.theme.value;
-    lsSet('quanti.theme', v === 'system' ? null : v);
+    lsSet('quanty.theme', v === 'system' ? null : v);
     applyTheme(v);
   });
   $('stSave').addEventListener('click', async (e) => {
@@ -1761,7 +1773,7 @@
       const res = await api('/api/export');
       if (!res.ok) throw await errorFrom(res);
       const text = await res.text();
-      download(`quanti-export-${new Date().toISOString().slice(0, 10)}.json`, text, 'application/json;charset=utf-8');
+      download(`quanty-export-${new Date().toISOString().slice(0, 10)}.json`, text, 'application/json;charset=utf-8');
       toast('Export downloaded');
     } catch (err) { toast(err.status === 0 || !err.message ? 'Export failed. Try again.' : err.message, true); } finally { b.disabled = false; }
   });

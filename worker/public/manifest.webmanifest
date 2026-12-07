@@ -1,7 +1,7 @@
 {
-  "name": "Quanti AI",
-  "short_name": "Quanti",
-  "description": "Quanti AI by Quantrinity: chat, code, reasoning, vision, images and voice.",
+  "name": "Quanty",
+  "short_name": "Quanty",
+  "description": "Quanty by Quantrinity: chat, code, reasoning, vision, images and voice.",
   "id": "/",
   "start_url": "/",
   "scope": "/",

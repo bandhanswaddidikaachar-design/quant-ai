@@ -10,7 +10,7 @@ test('allows normal client use', () => {
     ['mini'],
     ['--standalone'],
     ['--server', 'http://localhost:4096'],
-    ['--model', 'quantrinity/quanti-code'],
+    ['--model', 'quantrinity/quanty-code'],
     ['./my-project'],
     ['debug', 'paths', 'config'],
     ['pair'],
@@ -47,7 +47,7 @@ test('refuses remote pairing', () => {
 
 test('fails closed on ambiguous positionals', () => {
   assert.notEqual(serverModeReason(['./proj', 'serve']), null);
-  assert.notEqual(serverModeReason(['--model', 'quantrinity/quanti-code', 'web']), null);
+  assert.notEqual(serverModeReason(['--model', 'quantrinity/quanty-code', 'web']), null);
   assert.equal(serverModeReason(['./proj']), null);
   assert.notEqual(serverModeReason('serve'), null);
   assert.notEqual(serverModeReason([1]), null);

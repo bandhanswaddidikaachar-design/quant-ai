@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 
 globalThis.__ASSETS = {};
 globalThis.__BUILD = 'test';
-await import('../public/md.js'); // the bundle prepends md.js, which defines globalThis.QuantiMD
+await import('../public/md.js'); // the bundle prepends md.js, which defines globalThis.QuantyMD
 const { default: worker } = await import('../src/worker.js');
 
 const schema = readFileSync(new URL('../schema.sql', import.meta.url), 'utf8');
@@ -89,7 +89,7 @@ function setup(mediaKeys = []) {
 async function call(env, method, path, { as, body, csrf = true } = {}) {
   const headers = {};
   if (as) headers.cookie = `__Host-qs=${TOK[as]}`;
-  if (method !== 'GET' && method !== 'HEAD' && csrf) headers['x-quanti'] = '1';
+  if (method !== 'GET' && method !== 'HEAD' && csrf) headers['x-quanty'] = '1';
   let b;
   if (body !== undefined) { headers['content-type'] = 'application/json'; b = JSON.stringify(body); }
   const ctx = { pending: [], waitUntil(p) { this.pending.push(p); } };
@@ -197,7 +197,7 @@ test('export returns only the caller\'s data without storage keys', async () => 
 
   const res = await call(env, 'GET', '/api/export', { as: 'uA' });
   assert.equal(res.status, 200);
-  assert.match(res.headers.get('content-disposition'), /^attachment; filename="quanti-export-\d{4}-\d{2}-\d{2}\.json"$/);
+  assert.match(res.headers.get('content-disposition'), /^attachment; filename="quanty-export-\d{4}-\d{2}-\d{2}\.json"$/);
   assert.equal(res.headers.get('cache-control'), 'no-store');
   const text = await res.text();
   const data = JSON.parse(text);

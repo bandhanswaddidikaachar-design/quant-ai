@@ -12,16 +12,22 @@ export const SCHEMA_URL = 'https://opencode.ai/config.json';
 export const PROVIDER_ID = 'quantrinity';
 export const PROVIDER_PACKAGE = '@opencode/ai/providers/openai-compatible';
 export const DEFAULT_BASE = 'https://ai.quantrinity.in';
-export const DEFAULT_MODEL = `${PROVIDER_ID}/quanti-code`;
+export const DEFAULT_MODEL = `${PROVIDER_ID}/quanty-code`;
 
 export const MODELS = Object.freeze({
-  'quanti-pro': { name: 'Quanti Pro' },
-  'quanti-fast': { name: 'Quanti Fast' },
-  'quanti-think': { name: 'Quanti Think' },
-  'quanti-code': { name: 'Quanti Code' },
-  'quanti-open': { name: 'Quanti Open' },
-  'quanti-vision': { name: 'Quanti Vision' },
+  'quanty-pro': { name: 'Quanty Pro' },
+  'quanty-fast': { name: 'Quanty Fast' },
+  'quanty-think': { name: 'Quanty Think' },
+  'quanty-code': { name: 'Quanty Code' },
+  'quanty-open': { name: 'Quanty Open' },
+  'quanty-vision': { name: 'Quanty Vision' },
 });
+
+// API origin override from the environment. QUANTI_BASE_URL is the
+// pre-rebrand name and is still read when QUANTY_BASE_URL is not set.
+export function baseUrlFromEnv(env) {
+  return env.QUANTY_BASE_URL || env.QUANTI_BASE_URL;
+}
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
 
@@ -29,7 +35,7 @@ export function isPlainObject(v) {
   return v !== null && typeof v === 'object' && !Array.isArray(v);
 }
 
-// Turns QUANTI_BASE_URL (or --base-url) into the provider baseURL ending in /v1.
+// Turns QUANTY_BASE_URL (or --base-url) into the provider baseURL ending in /v1.
 // Only https is accepted, except for loopback hosts used in local testing.
 export function normalizeBaseUrl(input) {
   const raw = (input ?? '').trim() || DEFAULT_BASE;
@@ -171,7 +177,7 @@ export function mergeConfig(existing, { baseURL, setDefaultModel = false } = {})
   if (cfg.$schema === undefined) cfg.$schema = SCHEMA_URL;
   if (cfg.provider !== undefined) {
     warnings.push(
-      'Config has an OpenCode 1.x "provider" key. Quanti Code writes the 2.x "providers" key; remove the old key if OpenCode reports it.',
+      'Config has an OpenCode 1.x "provider" key. Quanty Code writes the 2.x "providers" key; remove the old key if OpenCode reports it.',
     );
   }
 

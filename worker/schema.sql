@@ -1,4 +1,4 @@
--- Quanti AI v1 schema (Cloudflare D1)
+-- Quanty v1 schema (Cloudflare D1)
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   quantmail_user_id TEXT NOT NULL UNIQUE,

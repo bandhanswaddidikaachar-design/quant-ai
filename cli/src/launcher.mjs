@@ -46,7 +46,7 @@ export function passwordWarnings(env) {
     .map((n) => `${n} is shorter than ${MIN_PASSWORD_LENGTH} characters. Use a long random value.`);
 }
 
-// Returns a Promise of the exit code to use for quanti-code itself.
+// Returns a Promise of the exit code to use for quanty itself.
 export function launch(args, deps = {}) {
   const {
     env = process.env,
@@ -59,25 +59,25 @@ export function launch(args, deps = {}) {
   const reason = serverModeReason(args);
   if (reason !== null) {
     stderr.write(
-      `quanti-code: refused: ${reason}.\nQuanti Code runs OpenCode only as a local terminal app. Server, web, ACP and remote modes are disabled.\n`,
+      `quanty: refused: ${reason}.\nQuanty Code runs OpenCode only as a local terminal app. Server, web, ACP and remote modes are disabled.\n`,
     );
     return Promise.resolve(2);
   }
 
   if (!isValidKey(env[KEY_ENV])) {
     stderr.write(
-      `quanti-code: ${KEY_ENV} is ${env[KEY_ENV] ? 'not a valid qk_live_ key' : 'not set'}. Run "quanti-code doctor" for help.\n`,
+      `quanty: ${KEY_ENV} is ${env[KEY_ENV] ? 'not a valid qk_live_ key' : 'not set'}. Run "quanty doctor" for help.\n`,
     );
     return Promise.resolve(1);
   }
 
   const bin = find('opencode');
   if (!bin) {
-    stderr.write('quanti-code: "opencode" was not found on PATH. Install OpenCode first: https://opencode.ai/docs/\n');
+    stderr.write('quanty: "opencode" was not found on PATH. Install OpenCode first: https://opencode.ai/docs/\n');
     return Promise.resolve(127);
   }
 
-  for (const w of passwordWarnings(env)) stderr.write(`quanti-code: warning: ${w}\n`);
+  for (const w of passwordWarnings(env)) stderr.write(`quanty: warning: ${w}\n`);
 
   const childEnv = buildChildEnv(env);
   let command = bin;
@@ -88,7 +88,7 @@ export function launch(args, deps = {}) {
     try {
       inv = buildCmdInvocation(bin, args, env);
     } catch (err) {
-      stderr.write(`quanti-code: ${err.message}\n`);
+      stderr.write(`quanty: ${err.message}\n`);
       return Promise.resolve(2);
     }
     command = inv.command;
@@ -101,7 +101,7 @@ export function launch(args, deps = {}) {
     try {
       child = spawn(command, childArgs, options);
     } catch (err) {
-      stderr.write(`quanti-code: could not start ${path.basename(bin)}: ${err.message}\n`);
+      stderr.write(`quanty: could not start ${path.basename(bin)}: ${err.message}\n`);
       resolve(1);
       return;
     }
@@ -114,7 +114,7 @@ export function launch(args, deps = {}) {
       resolve(code);
     };
     child.on('error', (err) => {
-      stderr.write(`quanti-code: could not start ${path.basename(bin)}: ${err.message}\n`);
+      stderr.write(`quanty: could not start ${path.basename(bin)}: ${err.message}\n`);
       done(1);
     });
     child.on('exit', (code, signal) => {

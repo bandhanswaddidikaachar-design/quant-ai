@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-<title>Quanti AI</title>
-<meta name="description" content="Quanti AI by Quantrinity: chat, code, reasoning, vision, image creation and voice in one app.">
+<title>Quanty</title>
+<meta name="description" content="Quanty by Quantrinity: chat, code, reasoning, vision, image creation and voice in one app.">
 <meta name="theme-color" content="#0b0d12" id="themeColor">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Quanti">
+<meta name="apple-mobile-web-app-title" content="Quanty">
 <meta name="mobile-web-app-capable" content="yes">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
@@ -58,7 +58,7 @@
 <div id="login" class="login" hidden>
   <form id="lgForm" class="login-card" novalidate>
     <img src="/icon.svg" alt="" class="login-logo">
-    <h1>Welcome to Quanti</h1>
+    <h1>Welcome to Quanty</h1>
     <p class="login-sub">Sign in with your QuantMail account to continue.</p>
     <label class="field"><span>QuantMail ID or email</span>
       <input id="lgId" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" placeholder="you@quantmail.in" required></label>
@@ -73,7 +73,7 @@
 <div id="app" class="app" hidden>
   <aside id="sidebar" class="sidebar" aria-label="Chats">
     <div class="sb-head">
-      <a class="brand" href="/" id="brand"><img src="/icon.svg" alt=""><span>Quanti</span></a>
+      <a class="brand" href="/" id="brand"><img src="/icon.svg" alt=""><span>Quanty</span></a>
       <button id="sbClose" class="icon-btn only-mobile" type="button" aria-label="Close sidebar"><svg class="ic"><use href="#i-x"/></svg></button>
     </div>
     <button id="newChat" class="new-chat" type="button"><svg class="ic"><use href="#i-newchat"/></svg><span>New chat</span><kbd class="kbd">Ctrl Shift O</kbd></button>
@@ -93,7 +93,7 @@
     <header class="topbar">
       <button id="sbOpen" class="icon-btn only-mobile" type="button" aria-label="Open sidebar"><svg class="ic"><use href="#i-menu"/></svg></button>
       <div class="model-picker">
-        <button id="modelBtn" class="model-btn" type="button" aria-haspopup="listbox"><span id="modelName">Quanti</span><svg class="ic sm"><use href="#i-chev"/></svg></button>
+        <button id="modelBtn" class="model-btn" type="button" aria-haspopup="listbox"><span id="modelName">Quanty</span><svg class="ic sm"><use href="#i-chev"/></svg></button>
         <div id="modelMenu" class="menu model-menu" role="listbox" aria-label="Choose model" hidden></div>
       </div>
       <div class="spacer"></div>
@@ -135,7 +135,7 @@
       <div id="editBanner" class="edit-banner" hidden><svg class="ic sm"><use href="#i-edit"/></svg><span>Editing message</span><button id="editCancel" type="button" class="link-btn">Cancel</button></div>
       <div id="composer" class="composer">
         <div id="pending" class="pending" hidden></div>
-        <textarea id="input" rows="1" placeholder="Message Quanti" aria-label="Message" enterkeyhint="send"></textarea>
+        <textarea id="input" rows="1" placeholder="Message Quanty" aria-label="Message" enterkeyhint="send"></textarea>
         <div class="comp-row">
           <button id="attachBtn" class="icon-btn" type="button" aria-label="Attach files" title="Attach images, PDFs, documents or code"><svg class="ic"><use href="#i-clip"/></svg></button>
           <input id="fileInput" type="file" multiple hidden>
@@ -146,7 +146,7 @@
           <button id="sendBtn" class="send-btn" type="button" aria-label="Send" disabled><svg class="ic"><use href="#i-send"/></svg></button>
         </div>
       </div>
-      <p class="disclaimer">Quanti can make mistakes. Check important information.</p>
+      <p class="disclaimer">Quanty can make mistakes. Check important information.</p>
     </footer>
     <div id="dropZone" class="drop-zone" hidden><div>Drop files to attach</div></div>
   </main>
@@ -167,13 +167,13 @@
     </section>
     <section class="st-sec">
       <label class="field"><span>Custom instructions</span>
-        <textarea id="stIns" rows="5" maxlength="4000" placeholder="What should Quanti know about you, and how should it reply? For example: I am a student in Pune. Reply in simple Hinglish."></textarea></label>
+        <textarea id="stIns" rows="5" maxlength="4000" placeholder="What should Quanty know about you, and how should it reply? For example: I am a student in Pune. Reply in simple Hinglish."></textarea></label>
       <div class="st-actions"><button id="stSave" class="btn primary" type="button">Save</button></div>
     </section>
     <section class="st-sec" aria-labelledby="stMemTitle">
       <h3 id="stMemTitle">Memory</h3>
       <label class="field row"><span>Use saved memories in chats</span><input id="stMemOn" type="checkbox"></label>
-      <div class="st-about">Quanti adds these notes to its replies in this app, including chats you already have. API requests never use them. Up to 100 notes, 500 characters each.</div>
+      <div class="st-about">Quanty adds these notes to its replies in this app, including chats you already have. API requests never use them. Up to 100 notes, 500 characters each.</div>
       <ul id="stMems" class="key-list" aria-live="polite"></ul>
       <div class="key-create"><input id="stMemNew" type="text" maxlength="500" placeholder="Add a note, for example I prefer metric units" aria-label="New memory" autocomplete="off"><button id="stMemAdd" class="btn primary" type="button">Add</button></div>
       <div class="st-row st-mem-foot"><div id="stMemCount" class="st-about"></div><button id="stMemClear" class="btn danger" type="button">Clear all memories</button></div>
@@ -184,7 +184,7 @@
     </section>
     <section class="st-sec" aria-labelledby="stKeysTitle">
       <h3 id="stKeysTitle">API keys</h3>
-      <div class="st-about">Use Quanti from your own apps with an OpenAI-compatible API. Requests count toward your daily limits and are not saved to your chats.</div>
+      <div class="st-about">Use Quanty from your own apps with an OpenAI-compatible API. Requests count toward your daily limits and are not saved to your chats.</div>
       <div id="stKeyNew" class="key-new" hidden>
         <div class="key-new-note">Copy this key now. You won't be able to see it again.</div>
         <div class="key-new-row"><input id="stKeyValue" class="key-value" type="text" readonly aria-label="New API key" spellcheck="false" autocomplete="off"><button id="stKeyCopy" class="btn" type="button">Copy</button></div>
@@ -195,10 +195,10 @@
       <details class="key-help">
         <summary>How to use it</summary>
         <div class="key-snippet"><pre id="stKeySnippet">curl https://ai.quantrinity.in/v1/chat/completions \
-  -H "Authorization: Bearer $QUANTI_API_KEY" \
+  -H "Authorization: Bearer $QUANTY_API_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"model":"quanti-pro","messages":[{"role":"user","content":"Hello"}]}'</pre><button id="stKeySnippetCopy" class="btn" type="button">Copy</button></div>
-        <div class="st-about">Base URL: <code>https://ai.quantrinity.in/v1</code>. Models: <code>quanti-pro</code>, <code>quanti-fast</code>, <code>quanti-think</code>, <code>quanti-code</code>, <code>quanti-open</code>, <code>quanti-vision</code>. Streaming is supported. Limit: 60 requests per minute per key.</div>
+  -d '{"model":"quanty-pro","messages":[{"role":"user","content":"Hello"}]}'</pre><button id="stKeySnippetCopy" class="btn" type="button">Copy</button></div>
+        <div class="st-about">Base URL: <code>https://ai.quantrinity.in/v1</code>. Models: <code>quanty-pro</code>, <code>quanty-fast</code>, <code>quanty-think</code>, <code>quanty-code</code>, <code>quanty-open</code>, <code>quanty-vision</code>. Streaming is supported. Limit: 60 requests per minute per key.</div>
       </details>
     <section class="st-sec">
       <h3>Keyboard shortcuts</h3>
@@ -219,7 +219,7 @@
         <button id="stClear" class="btn danger" type="button" disabled><svg class="ic sm"><use href="#i-trash"/></svg>Delete all</button>
       </div>
       <div class="st-row st-danger">
-        <div><div class="st-label">Delete account</div><div class="st-about">Permanently deletes your Quanti account: every chat and message, uploaded files and generated images, share links, API keys, settings and usage history, and signs you out everywhere. Your QuantMail account is not affected. This cannot be undone.</div></div>
+        <div><div class="st-label">Delete account</div><div class="st-about">Permanently deletes your Quanty account: every chat and message, uploaded files and generated images, share links, API keys, settings and usage history, and signs you out everywhere. Your QuantMail account is not affected. This cannot be undone.</div></div>
       </div>
       <div class="st-row">
         <label class="field st-confirm"><span>Type <b id="stAcctEmail"></b> to confirm</span>
@@ -228,7 +228,7 @@
       </div>
     </section>
     <section class="st-sec st-foot">
-      <div class="st-about">Quanti runs open-weight models (DeepSeek, Llama, GLM, Qwen, gpt-oss, Gemma, FLUX, Whisper) on Cloudflare. Your chats are private to your account.</div>
+      <div class="st-about">Quanty runs open-weight models (DeepSeek, Llama, GLM, Qwen, gpt-oss, Gemma, FLUX, Whisper) on Cloudflare. Your chats are private to your account.</div>
       <button id="stLogout" class="btn danger" type="button"><svg class="ic sm"><use href="#i-logout"/></svg>Sign out</button>
     </section>
   </div>
@@ -255,8 +255,8 @@
   <div class="dlg-body">
     <label class="field"><span>Name</span><input id="pjName" maxlength="80" autocomplete="off" placeholder="For example Thesis or Shop website"></label>
     <label class="field"><span>Project instructions (optional)</span>
-      <textarea id="pjIns" rows="5" maxlength="4000" placeholder="How should Quanti help in this project? For example: My thesis is on monsoon rainfall. Cite sources and use British English."></textarea></label>
-    <div class="st-about">Quanti follows these instructions in every chat in this project.</div>
+      <textarea id="pjIns" rows="5" maxlength="4000" placeholder="How should Quanty help in this project? For example: My thesis is on monsoon rainfall. Cite sources and use British English."></textarea></label>
+    <div class="st-about">Quanty follows these instructions in every chat in this project.</div>
     <div id="pjErr" class="form-err" role="alert" hidden></div>
     <div class="st-actions sh-acts">
       <button id="pjCancel" class="btn" type="button">Cancel</button>
@@ -268,7 +268,7 @@
 <dialog id="memDlg" class="dialog sh-dlg" aria-labelledby="mdTitle">
   <div class="dlg-head"><h2 id="mdTitle">Save to memory</h2><button id="mdClose" class="icon-btn" type="button" aria-label="Close"><svg class="ic"><use href="#i-x"/></svg></button></div>
   <div class="dlg-body">
-    <p class="st-about">Write what Quanti should remember about you. Keep it short; you can edit or delete it later in Settings.</p>
+    <p class="st-about">Write what Quanty should remember about you. Keep it short; you can edit or delete it later in Settings.</p>
     <label class="field"><span>Memory</span><textarea id="mdText" rows="4" maxlength="500"></textarea></label>
     <div id="mdCount" class="st-about md-count" aria-live="polite"></div>
     <div id="mdNote" class="st-about" hidden>Memory is turned off, so this note is saved but not used until you turn it on in Settings.</div>

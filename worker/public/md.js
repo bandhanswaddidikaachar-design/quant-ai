@@ -1,5 +1,5 @@
-/* Quanti markdown renderer. Escape-first: model output never becomes raw HTML.
-   Exposes globalThis.QuantiMD = { render, inline, esc }. */
+/* Quanty markdown renderer. Escape-first: model output never becomes raw HTML.
+   Exposes globalThis.QuantyMD = { render, inline, esc } (also as the pre-rebrand QuantiMD). */
 (function (root) {
   'use strict';
 
@@ -241,5 +241,6 @@
     return out.join('');
   }
 
-  root.QuantiMD = { render, inline, esc };
+  // QuantiMD is kept as an alias so a cached pre-rebrand app.js still finds the renderer.
+  root.QuantyMD = root.QuantiMD = { render, inline, esc };
 })(typeof globalThis !== 'undefined' ? globalThis : window);

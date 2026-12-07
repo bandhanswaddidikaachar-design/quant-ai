@@ -118,7 +118,7 @@ for (const [p, buf] of files) {
     assets[p] = { t, b: text };
   }
 }
-// md.js is also evaluated in the Worker so /s/:token pages render markdown server-side (it sets globalThis.QuantiMD).
+// md.js is also evaluated in the Worker so /s/:token pages render markdown server-side (it sets globalThis.QuantyMD).
 const mdSrc = files.get('/md.js').toString('utf8');
 const bundle = `${mdSrc}\nconst __ASSETS = ${JSON.stringify(assets)};\nconst __BUILD = ${JSON.stringify(BUILD)};\n${workerSrc}`;
 

@@ -114,7 +114,7 @@ test('anonymous callers get 404, not 401 or 403, for any method', async () => {
   const env = setup(ADMIN);
   await assertApi404(await call(env, 'GET', '/api/admin/stats'));
   await assertApi404(await call(env, 'POST', '/api/admin/stats'), 'no CSRF header');
-  await assertApi404(await call(env, 'DELETE', '/api/admin/stats', { headers: { 'x-quanti': '1' } }));
+  await assertApi404(await call(env, 'DELETE', '/api/admin/stats', { headers: { 'x-quanty': '1' } }));
   await assertApi404(await call(env, 'GET', '/api/admin/stats', { headers: { cookie: '__Host-qs=' + 'z'.repeat(40) } }), 'unknown session');
   await assertPage404(await call(env, 'GET', '/admin'));
   assert.equal((await call(env, 'GET', '/api/me')).status, 401, 'other API routes still return 401');
@@ -161,7 +161,7 @@ test('admin match is trimmed and case-insensitive, and exact', async () => {
 test('admin: unknown admin path and non-GET methods are 404', async () => {
   const env = setup(ADMIN);
   await assertApi404(await call(env, 'GET', '/api/admin/users', { as: 'uA' }));
-  await assertApi404(await call(env, 'POST', '/api/admin/stats', { as: 'uA', headers: { 'x-quanti': '1' } }));
+  await assertApi404(await call(env, 'POST', '/api/admin/stats', { as: 'uA', headers: { 'x-quanty': '1' } }));
 });
 
 test('/admin page headers for an admin; /admin.html is never served', async () => {
@@ -206,4 +206,19 @@ test('service worker does not intercept /admin or /api/admin', () => {
     assert.equal(intercepted(p, 'cors'), false, p);
   }
   assert.equal(intercepted('/'), true, 'app shell is still handled');
+});
+
+test('service worker activate drops old quanty-* and pre-rebrand quanti-* caches only', async () => {
+  const listeners = {};
+  const deleted = [];
+  const caches = {
+    keys: async () => ['quanti-b1', 'quanty-b2', 'quanty-__BUILD__', 'other-app'],
+    delete: async (k) => { deleted.push(k); return true; },
+  };
+  const self = { location: { origin: 'https://q.test' }, addEventListener: (t, f) => { listeners[t] = f; }, clients: { claim: async () => {} } };
+  vm.runInNewContext(pub('sw.js'), { self, URL, caches, fetch: () => new Promise(() => {}), Request, Response });
+  let done;
+  listeners.activate({ waitUntil(p) { done = p; } });
+  await done;
+  assert.deepEqual(deleted.sort(), ['quanti-b1', 'quanty-b2']);
 });

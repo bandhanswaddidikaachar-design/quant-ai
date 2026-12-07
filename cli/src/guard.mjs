@@ -1,5 +1,5 @@
 // Refuses OpenCode invocations that start a network-reachable server.
-// Quanti Code runs OpenCode only as a local terminal client. Anything that
+// Quanty Code runs OpenCode only as a local terminal client. Anything that
 // could listen on a port or expose the agent remotely is blocked, and when
 // the intent of an argument list is ambiguous we block (fail closed).
 //

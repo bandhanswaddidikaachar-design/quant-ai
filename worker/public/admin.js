@@ -1,4 +1,4 @@
-/* Quanti admin stats page. Served only to admins at /admin under a strict CSP (no inline script/style). */
+/* Quanty admin stats page. Served only to admins at /admin under a strict CSP (no inline script/style). */
 'use strict';
 (() => {
   const $ = (id) => document.getElementById(id);

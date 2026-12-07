@@ -1,4 +1,4 @@
-/* Quanti admin page styles (standalone; does not depend on app.css). */
+/* Quanty admin page styles (standalone; does not depend on app.css). */
 :root {
   color-scheme: light dark;
   --bg: #0b0c10; --fg: #e7e9ee; --muted: #9aa0ad; --card: #15171d; --border: #262a33; --accent: #8b6cff;
