@@ -117,9 +117,12 @@ export async function loadConnectorToken(env, userId, connector) {
 }
 
 export async function deleteConnectorToken(env, userId, connector) {
-  const r = await env.DB.prepare('DELETE FROM connector_tokens WHERE user_id = ?1 AND connector = ?2').bind(userId, connector).run();
-  await env.DB.prepare("UPDATE tool_actions SET status = 'cancelled', decided_at = ?3 WHERE user_id = ?1 AND connector = ?2 AND status = 'pending'")
-    .bind(userId, connector, Date.now()).run();
+  // One batch, so pending actions are never left behind for a connector that is gone.
+  const [r] = await env.DB.batch([
+    env.DB.prepare('DELETE FROM connector_tokens WHERE user_id = ?1 AND connector = ?2').bind(userId, connector),
+    env.DB.prepare("UPDATE tool_actions SET status = 'cancelled', decided_at = ?3 WHERE user_id = ?1 AND connector = ?2 AND status = 'pending'")
+      .bind(userId, connector, Date.now()),
+  ]);
   return (r.meta?.changes || 0) > 0;
 }
 
@@ -147,7 +150,8 @@ export async function audit(env, userId, connector, action, { tool = '', status 
 }
 
 export async function listAudit(env, userId, limit = 50) {
-  const n = Math.max(1, Math.min(200, limit | 0));
+  const v = Number(limit);
+  const n = Number.isFinite(v) ? Math.max(1, Math.min(200, Math.trunc(v))) : 50;
   const { results } = await env.DB.prepare('SELECT id, connector, action, tool, status, detail, created_at FROM connector_audit WHERE user_id = ?1 ORDER BY created_at DESC LIMIT ?2')
     .bind(userId, n).all();
   return results.map((r) => ({ id: r.id, connector: r.connector, action: r.action, tool: r.tool, status: r.status, detail: r.detail, at: r.created_at }));

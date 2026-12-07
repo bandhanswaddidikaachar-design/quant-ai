@@ -2,6 +2,7 @@
 // Bundled by scripts/deploy.mjs, which prepends `__ASSETS` and `__BUILD`.
 /* global __ASSETS, __BUILD */
 import * as connectors from './connectors.js';
+import * as tools from './tools.js';
 
 const SESSION_MS = 30 * 24 * 3600 * 1000;
 const COOKIE = '__Host-qs';
@@ -836,7 +837,46 @@ async function chat(req, env, ctx, user) {
     try { extra = await promptContext(env, user, settings, conv.project_id); } catch (e) {
       console.error('prompt context failed', String(e && e.message || e).slice(0, 200));
     }
-    for (const m of candidates) {
+    // Connector tools (slice B): non-streaming loop when the model supports tools and QuantMail is connected.
+    // If it fails before any tool ran, fall through to the normal streaming path.
+    let handled = false;
+    if (!hasImage && v1ToolCapable(env, model)) {
+      let canTools = false;
+      try { canTools = await tools.toolsAvailable(env, user.id); } catch (e) {
+        console.error('tools check failed', String(e && e.message || e).slice(0, 200));
+      }
+      if (canTools) {
+        let ran = 0;
+        try {
+          const messages = await buildModelMessages(env, user, model, settings, rows, extra);
+          messages[0] = { ...messages[0], content: messages[0].content + '\n\n' + tools.SYSTEM_NOTE };
+          const params = { max_tokens: model.maxTokens };
+          if (model.key === 'pro') params.chat_template_kwargs = { thinking: body.reason === true };
+          const out = await tools.runToolLoop({
+            aiRun: (p) => env.AI.run(model.id, p),
+            params,
+            messages,
+            send,
+            ctx: {
+              env, userId: user.id, conversationId: conv.id, send,
+              dailyLimit: lim(env, 'TOOL_CALLS_DAY', 50),
+              countCall: async () => { ran++; return bump(env, `${uk}:tools`, 1, DAY_TTL); },
+            },
+          });
+          handled = true;
+          usage = { prompt_tokens: out.usage.prompt_tokens, completion_tokens: out.usage.completion_tokens, neurons: out.neurons };
+          reasoning = out.reasoning;
+          contentOut = out.content;
+          if (reasoning) await send({ t: 'r', v: reasoning });
+          if (contentOut) await send({ t: 'c', v: contentOut });
+          else errMsg = 'Quanty could not finish this reply. Try again or switch model.';
+        } catch (e) {
+          console.error('tool loop failed', String(e && e.message || e).slice(0, 300));
+          if (ran > 0) { handled = true; errMsg = 'Quanty could not finish this reply. Try again or switch model.'; }
+        }
+      }
+    }
+    if (!handled) for (const m of candidates) {
       try {
         const messages = await buildModelMessages(env, user, m, settings, rows, extra);
         const params = { messages, stream: true, max_tokens: m.maxTokens };
@@ -848,7 +888,7 @@ async function chat(req, env, ctx, user) {
         console.error('ai.run failed', m.id, String(e && e.message || e).slice(0, 300));
       }
     }
-    try {
+    if (!handled) try {
       if (!stream) throw new Error('all models failed');
       if (!(stream instanceof ReadableStream)) {
         contentOut = extractText(stream);
@@ -1977,6 +2017,20 @@ async function handle(req, env, ctx) {
   if (com && connectors.connectorInfo(com[1])) {
     if (method === 'PUT') return connectConnector(req, env, user, com[1]);
     if (method === 'DELETE') return disconnectConnector(env, user, com[1]);
+  }
+  const pam = path.match(/^\/api\/conversations\/([A-Za-z0-9_]{1,40})\/actions$/);
+  if (pam && method === 'GET') {
+    const c = await ownConv(env, user, pam[1]);
+    if (!c) return fail(404, 'NOT_FOUND', 'Chat not found');
+    return json({ actions: await tools.listPending(env, user.id, c.id) });
+  }
+  const acm = path.match(/^\/api\/actions\/([A-Za-z0-9_]{1,40})\/(confirm|cancel)$/);
+  if (acm && method === 'POST') {
+    if (!tools.ACTION_ID_RE.test(acm[1])) return fail(404, 'NOT_FOUND', 'Action not found.');
+    const action = acm[2] === 'confirm'
+      ? await tools.confirmAction({ env, userId: user.id }, acm[1])
+      : await tools.cancelAction(env, user.id, acm[1]);
+    return json({ action });
   }
   return fail(404, 'NOT_FOUND', 'Not found');
 }

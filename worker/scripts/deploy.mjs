@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Bundles worker/src/worker.js with worker/public/* and uploads it as the `quanti` Worker.
-// Usage: node scripts/deploy.mjs [--dry]
+// Usage: node scripts/deploy.mjs [--dry] [--no-admins]
 // Token: $env:CF_API_TOKEN, or the file named by $env:CF_TOKEN_FILE
 //        (default C:\antigravity\quant-os\.secrets\quanti-cf-deploy.token). Never printed.
 import { createHash } from 'node:crypto';
@@ -102,9 +102,13 @@ files.set('/icon-512.png', renderIcon(512, false));
 files.set('/icon-maskable-512.png', renderIcon(512, true));
 
 const workerSrc = readFileSync(join(ROOT, 'src', 'worker.js'), 'utf8');
-// Other src/*.js files are uploaded as extra ES modules that worker.js imports ("./name.js").
-const modules = readdirSync(join(ROOT, 'src')).filter((n) => n.endsWith('.js') && n !== 'worker.js').sort()
-  .map((n) => [n, readFileSync(join(ROOT, 'src', n), 'utf8')]);
+// Extra ES modules that worker.js imports ("./name.js"). Explicit allowlist: a stray file in src/
+// must never ship. Add new modules here.
+const MODULES = ['connectors.js', 'tools.js'];
+const modules = MODULES.map((n) => [n, readFileSync(join(ROOT, 'src', n), 'utf8')]);
+for (const n of readdirSync(join(ROOT, 'src'))) {
+  if (n.endsWith('.js') && n !== 'worker.js' && !MODULES.includes(n)) console.warn(`deploy: src/${n} is not in MODULES and will not be uploaded`);
+}
 const h = createHash('sha256').update(workerSrc);
 for (const [n, src] of modules) h.update(n).update(src);
 for (const [p, b] of [...files].sort(([a], [c]) => (a < c ? -1 : 1))) h.update(p).update(b);
@@ -140,10 +144,16 @@ const token = (process.env.CF_API_TOKEN || (existsSync(tokenFile) ? readFileSync
 if (!token) { console.error('No Cloudflare API token found.'); process.exit(1); }
 
 // Admin allowlist for /admin and /api/admin (comma-separated emails). Kept out of the repo:
-// read from $ADMIN_EMAILS or the local secrets file. Unset means nobody is admin.
+// read from $ADMIN_EMAILS or the local secrets file. keep_bindings would silently keep a previously
+// deployed list, so an empty list aborts unless --no-admins is passed; that flag deletes the secret.
 const adminFile = process.env.ADMIN_EMAILS_FILE || 'C:\\antigravity\\quant-os\\.secrets\\quanti-admin-emails.txt';
 const adminEmails = (process.env.ADMIN_EMAILS || (existsSync(adminFile) ? readFileSync(adminFile, 'utf8') : '')).trim();
-if (!adminEmails) console.warn('ADMIN_EMAILS not set: /admin will be unavailable to everyone.');
+const noAdmins = process.argv.includes('--no-admins');
+if (!adminEmails && !noAdmins) {
+  console.error('ADMIN_EMAILS not set. Refusing to deploy: the previously deployed admin list would stay live. Pass --no-admins to remove all admins.');
+  process.exit(1);
+}
+if (adminEmails && noAdmins) { console.error('--no-admins given but ADMIN_EMAILS is set.'); process.exit(1); }
 
 const API = `https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/workers/scripts/${SCRIPT}`;
 const metadata = {
@@ -177,6 +187,13 @@ const errs = (j) => (j?.errors || []).map((e) => `${e.code}: ${e.message}`).join
 const up = await cf('PUT', API, form);
 if (!up.ok) { console.error(`upload failed (${up.status}) ${errs(up.j)}`); process.exit(1); }
 console.log(`uploaded: status ${up.status}, id ${up.j.result?.id}, etag ${up.j.result?.etag}`);
+
+if (noAdmins) {
+  // keep_bindings kept any earlier ADMIN_EMAILS; delete it so revocation takes effect.
+  const del = await cf('DELETE', `${API}/secrets/ADMIN_EMAILS`);
+  if (del.ok || del.status === 404) console.log('ADMIN_EMAILS removed: /admin is unavailable to everyone.');
+  else { console.error(`ADMIN_EMAILS delete failed (${del.status}) ${errs(del.j)}. Old admins may still have access.`); process.exit(1); }
+}
 
 const sd = await cf('POST', `${API}/subdomain`, JSON.stringify({ enabled: true, previews_enabled: false }), { 'content-type': 'application/json' });
 console.log(sd.ok ? 'workers.dev route enabled: https://quanti.quantrinity.workers.dev' : `subdomain enable failed (${sd.status}) ${errs(sd.j)}`);
