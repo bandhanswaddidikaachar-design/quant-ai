@@ -9,8 +9,10 @@ import {
   passwordWarnings,
 } from '../src/launcher.mjs';
 import { findExecutable } from '../src/which.mjs';
+import { parseVersion } from '../src/version.mjs';
 
 const KEY = 'qk_live_abcdefghijklmnopqrstWXYZ';
+const okVersion = () => parseVersion('1.18.22');
 
 function sink() {
   const chunks = [];
@@ -38,7 +40,7 @@ test('launch forwards args, inherits stdio and returns the child exit code', asy
     env: { QUANTRINITY_API_KEY: KEY, PATH: '/bin' },
     platform: 'linux',
     spawn,
-    find: () => '/usr/bin/opencode',
+    find: () => '/usr/bin/opencode', getVersion: okVersion,
     stderr,
   });
   assert.equal(code, 3);
@@ -52,7 +54,7 @@ test('launch forwards args, inherits stdio and returns the child exit code', asy
 });
 
 test('launch maps signals to 128+n and spawn errors to 1', async () => {
-  const deps = { env: { QUANTRINITY_API_KEY: KEY }, platform: 'linux', find: () => '/x/opencode', stderr: sink() };
+  const deps = { env: { QUANTRINITY_API_KEY: KEY }, platform: 'linux', find: () => '/x/opencode', getVersion: okVersion, stderr: sink() };
   assert.equal(await launch([], { ...deps, spawn: fakeSpawn({ code: null, signal: 'SIGTERM' }).spawn }), 143);
   const err = sink();
   assert.equal(await launch([], { ...deps, stderr: err, spawn: fakeSpawn({ error: new Error('EACCES') }).spawn }), 1);
@@ -102,7 +104,7 @@ test('launch warns on a short server password', async () => {
     env: { QUANTRINITY_API_KEY: KEY, OPENCODE_SERVER_PASSWORD: 'tiny' },
     platform: 'linux',
     spawn: fakeSpawn().spawn,
-    find: () => '/x/opencode',
+    find: () => '/x/opencode', getVersion: okVersion,
     stderr,
   });
   assert.match(stderr.text(), /shorter than 16/);
@@ -115,7 +117,7 @@ test('launch runs Windows .cmd shims through cmd.exe with quoted args', async ()
     env: { QUANTRINITY_API_KEY: KEY, ComSpec: 'C:\\Windows\\system32\\cmd.exe' },
     platform: 'win32',
     spawn,
-    find: () => 'C:\\npm\\opencode.cmd',
+    find: () => 'C:\\npm\\opencode.cmd', getVersion: okVersion,
     stderr: sink(),
   });
   assert.equal(calls[0].command, 'C:\\Windows\\system32\\cmd.exe');
@@ -131,7 +133,7 @@ test('launch rejects cmd metacharacters for .cmd shims', async () => {
       env: { QUANTRINITY_API_KEY: KEY },
       platform: 'win32',
       spawn,
-      find: () => 'C:\\npm\\opencode.cmd',
+      find: () => 'C:\\npm\\opencode.cmd', getVersion: okVersion,
       stderr,
     });
     assert.equal(code, 2, JSON.stringify(arg));
@@ -145,12 +147,37 @@ test('native .exe on Windows is spawned directly', async () => {
     env: { QUANTRINITY_API_KEY: KEY },
     platform: 'win32',
     spawn,
-    find: () => 'C:\\bin\\opencode.exe',
+    find: () => 'C:\\bin\\opencode.exe', getVersion: okVersion,
     stderr: sink(),
   });
   assert.equal(calls[0].command, 'C:\\bin\\opencode.exe');
   assert.deepEqual(calls[0].args, ['run', 'a"b']);
   assert.equal(calls[0].options.windowsVerbatimArguments, undefined);
+});
+
+test('launch refuses OpenCode older than 1.18.22 and warns when the version is unknown', async () => {
+  const deps = { env: { QUANTRINITY_API_KEY: KEY }, platform: 'linux', find: () => '/x/opencode' };
+  for (const old of ['1.0.215', '1.1.9', '1.18.21']) {
+    const { spawn, calls } = fakeSpawn();
+    const stderr = sink();
+    const code = await launch([], { ...deps, spawn, stderr, getVersion: () => parseVersion(old) });
+    assert.equal(code, 2, old);
+    assert.equal(calls.length, 0, old);
+    assert.match(stderr.text(), /1\.18\.22 or newer/);
+  }
+  const ok = fakeSpawn();
+  assert.equal(await launch([], { ...deps, spawn: ok.spawn, stderr: sink(), getVersion: () => parseVersion('2.0.0') }), 0);
+  assert.equal(ok.calls.length, 1);
+
+  const unknown = fakeSpawn();
+  const warn = sink();
+  assert.equal(await launch([], { ...deps, spawn: unknown.spawn, stderr: warn, getVersion: () => null }), 0);
+  assert.equal(unknown.calls.length, 1);
+  assert.match(warn.text(), /could not read the OpenCode version/);
+
+  const throws = fakeSpawn();
+  await launch([], { ...deps, spawn: throws.spawn, stderr: sink(), getVersion: () => { throw new Error('boom'); } });
+  assert.equal(throws.calls.length, 1);
 });
 
 test('helpers', () => {

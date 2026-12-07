@@ -5,6 +5,9 @@ import path from 'node:path';
 import { KEY_ENV, isValidKey } from './key.mjs';
 import { serverModeReason } from './guard.mjs';
 import { findExecutable } from './which.mjs';
+// doctor.mjs imports this module too; opencodeVersion is only called at run time, so the cycle is safe.
+import { opencodeVersion } from './doctor.mjs';
+import { MIN_OPENCODE, isUnsafeOpencode } from './version.mjs';
 
 export const PASSWORD_ENVS = ['OPENCODE_SERVER_PASSWORD', 'OPENCODE_PASSWORD'];
 export const MIN_PASSWORD_LENGTH = 16;
@@ -53,6 +56,7 @@ export function launch(args, deps = {}) {
     platform = process.platform,
     spawn = nodeSpawn,
     find = (name) => findExecutable(name, { env, platform }),
+    getVersion = (bin) => opencodeVersion(bin, { platform, env }),
     stderr = process.stderr,
   } = deps;
 
@@ -75,6 +79,22 @@ export function launch(args, deps = {}) {
   if (!bin) {
     stderr.write('quanty: "opencode" was not found on PATH. Install OpenCode first: https://opencode.ai/docs/\n');
     return Promise.resolve(127);
+  }
+
+  let version = null;
+  try {
+    version = getVersion(bin);
+  } catch {
+    version = null;
+  }
+  if (isUnsafeOpencode(version)) {
+    stderr.write(
+      `quanty: refused: OpenCode ${version.raw} has known security issues. Upgrade to ${MIN_OPENCODE.raw} or newer: https://opencode.ai/docs/\n`,
+    );
+    return Promise.resolve(2);
+  }
+  if (version === null) {
+    stderr.write(`quanty: warning: could not read the OpenCode version. ${MIN_OPENCODE.raw} or newer is required.\n`);
   }
 
   for (const w of passwordWarnings(env)) stderr.write(`quanty: warning: ${w}\n`);

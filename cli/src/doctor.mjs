@@ -5,14 +5,12 @@ import { KEY_ENV, isValidKey, maskKey, redact } from './key.mjs';
 import { findExecutable } from './which.mjs';
 import { buildCmdInvocation, needsCmdShell, passwordWarnings } from './launcher.mjs';
 import { PROVIDER_ID, baseUrlFromEnv, normalizeBaseUrl, readConfig } from './config.mjs';
+import { MIN_OPENCODE, compareVersions, isUnsafeOpencode, parseVersion } from './version.mjs';
 
 export const MIN_NODE_MAJOR = 20;
 const ONLINE_TIMEOUT_MS = 10_000;
 
-export function parseVersion(text) {
-  const m = /(\d+)\.(\d+)\.(\d+)/.exec(String(text));
-  return m ? { major: Number(m[1]), minor: Number(m[2]), patch: Number(m[3]), raw: m[0] } : null;
-}
+export { MIN_OPENCODE, compareVersions, isUnsafeOpencode, parseVersion };
 
 export function opencodeVersion(bin, { spawnSync = nodeSpawnSync, platform = process.platform, env = process.env } = {}) {
   let command = bin;
@@ -83,8 +81,10 @@ export async function runDoctor(opts = {}) {
     add('fail', 'OpenCode', 'not found on PATH. Install it from https://opencode.ai/docs/');
   } else {
     const v = getVersion(bin);
-    if (!v) add('warn', 'OpenCode', `${bin} (version unknown)`);
-    else if (v.major < 2) {
+    if (!v) add('warn', 'OpenCode', `${bin} (version unknown; ${MIN_OPENCODE.raw} or newer is required)`);
+    else if (isUnsafeOpencode(v)) {
+      add('fail', 'OpenCode', `${v.raw} at ${bin} has known security issues. Upgrade to ${MIN_OPENCODE.raw} or newer.`);
+    } else if (v.major < 2) {
       add('warn', 'OpenCode', `${v.raw} at ${bin}. Quanty Code writes OpenCode 2.x config; upgrade OpenCode for the provider to load.`);
     } else add('ok', 'OpenCode', `${v.raw} at ${bin}`);
   }

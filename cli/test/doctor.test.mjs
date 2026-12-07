@@ -82,8 +82,16 @@ test('runDoctor fails on old Node, missing OpenCode, missing or invalid key', as
   assert.ok(!formatChecks(badKey.checks).includes('tooShort'));
 });
 
-test('runDoctor warns on OpenCode 1.x and config problems', async () => {
-  assert.equal(status(await runDoctor(baseOpts({ getVersion: () => parseVersion('1.0.9') })), 'OpenCode'), 'warn');
+test('runDoctor fails OpenCode older than 1.18.22', async () => {
+  for (const old of ['1.0.9', '1.0.215', '1.1.9', '1.18.21']) {
+    const r = await runDoctor(baseOpts({ getVersion: () => parseVersion(old) }));
+    assert.equal(status(r, 'OpenCode'), 'fail', old);
+    assert.equal(r.ok, false, old);
+  }
+});
+
+test('runDoctor warns on safe OpenCode 1.x, unknown version, and config problems', async () => {
+  assert.equal(status(await runDoctor(baseOpts({ getVersion: () => parseVersion('1.18.22') })), 'OpenCode'), 'warn');
   assert.equal(status(await runDoctor(baseOpts({ getVersion: () => null })), 'OpenCode'), 'warn');
   assert.equal(
     status(await runDoctor(baseOpts({ read: () => ({ exists: false, config: {} }) })), 'OpenCode config'),
