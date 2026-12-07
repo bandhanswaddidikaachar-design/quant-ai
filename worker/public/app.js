@@ -1679,6 +1679,33 @@
   $('userBtn').addEventListener('click', openSettings);
   $('stClose').addEventListener('click', () => E.settings.close());
   E.settings.addEventListener('click', (e) => { if (e.target === E.settings) E.settings.close(); });
+  // W18: tabbed Settings. Each section carries data-tab; only the selected tab's sections are shown.
+  const stTabs = [...$('stTabs').querySelectorAll('.st-tab')];
+  const stPanel = $('stPanel');
+  function selectSettingsTab(name, focus) {
+    for (const t of stTabs) {
+      const on = t.dataset.tab === name;
+      t.setAttribute('aria-selected', String(on));
+      t.tabIndex = on ? 0 : -1;
+      if (on) { stPanel.setAttribute('aria-labelledby', t.id); if (focus) t.focus(); }
+    }
+    for (const s of stPanel.querySelectorAll('.st-sec')) s.hidden = s.dataset.tab !== name;
+    stPanel.scrollTop = 0;
+  }
+  for (const t of stTabs) t.addEventListener('click', () => selectSettingsTab(t.dataset.tab, false));
+  $('stTabs').addEventListener('keydown', (e) => {
+    const i = stTabs.indexOf(document.activeElement);
+    if (i < 0) return;
+    let j = -1;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowRight') j = (i + 1) % stTabs.length;
+    else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') j = (i - 1 + stTabs.length) % stTabs.length;
+    else if (e.key === 'Home') j = 0;
+    else if (e.key === 'End') j = stTabs.length - 1;
+    if (j < 0) return;
+    e.preventDefault();
+    selectSettingsTab(stTabs[j].dataset.tab, true);
+  });
+  selectSettingsTab('general', false);
   function openSettings() {
     closeSidebar();
     const u = S.user || {};
@@ -1697,6 +1724,7 @@
     st.model.value = modelByKey(S.settings.defaultModel) ? S.settings.defaultModel : (S.models[0] && S.models[0].key) || '';
     st.ins.value = S.settings.instructions || '';
     st.usage.textContent = 'Loading…';
+    selectSettingsTab('general', false);
     E.settings.showModal();
     loadUsage();
     loadKeys();

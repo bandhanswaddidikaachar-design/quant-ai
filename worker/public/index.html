@@ -161,23 +161,32 @@
 
 <div id="ctxMenu" class="menu ctx-menu" role="menu" hidden></div>
 
-<dialog id="settings" class="dialog" aria-labelledby="stTitle">
+<dialog id="settings" class="dialog st-dlg" aria-labelledby="stTitle">
   <div class="dlg-head"><h2 id="stTitle">Settings</h2><button id="stClose" class="icon-btn" type="button" aria-label="Close"><svg class="ic"><use href="#i-x"/></svg></button></div>
-  <div class="dlg-body">
-    <section class="st-sec">
+  <div class="st-layout">
+  <div id="stTabs" class="st-tabs" role="tablist" aria-label="Settings sections" aria-orientation="vertical">
+    <button id="stTab-general" class="st-tab" type="button" role="tab" data-tab="general"><svg class="ic sm"><use href="#i-settings"/></svg>General</button>
+    <button id="stTab-personal" class="st-tab" type="button" role="tab" data-tab="personal"><svg class="ic sm"><use href="#i-bulb"/></svg>Personalization</button>
+    <button id="stTab-connectors" class="st-tab" type="button" role="tab" data-tab="connectors"><svg class="ic sm"><use href="#i-share"/></svg>Connectors</button>
+    <button id="stTab-api" class="st-tab" type="button" role="tab" data-tab="api"><svg class="ic sm"><use href="#i-code"/></svg>API keys</button>
+    <button id="stTab-usage" class="st-tab" type="button" role="tab" data-tab="usage"><svg class="ic sm"><use href="#i-chats"/></svg>Usage</button>
+    <button id="stTab-data" class="st-tab" type="button" role="tab" data-tab="data"><svg class="ic sm"><use href="#i-download"/></svg>Data controls</button>
+  </div>
+  <div id="stPanel" class="dlg-body st-panel" role="tabpanel" tabindex="0">
+    <section class="st-sec" data-tab="general">
       <div class="st-account"><span id="stAvatar" class="avatar lg"></span><div><div id="stName" class="st-name"></div><div id="stEmail" class="st-email"></div></div></div>
     </section>
-    <section class="st-sec">
+    <section class="st-sec" data-tab="general">
       <label class="field row"><span>Theme</span>
         <select id="stTheme"><option value="system">System</option><option value="dark">Dark</option><option value="light">Light</option></select></label>
       <label class="field row"><span>Default model</span><select id="stModel"></select></label>
     </section>
-    <section class="st-sec">
+    <section class="st-sec" data-tab="personal">
       <label class="field"><span>Custom instructions</span>
         <textarea id="stIns" rows="5" maxlength="4000" placeholder="What should Quanty know about you, and how should it reply? For example: I am a student in Pune. Reply in simple Hinglish."></textarea></label>
       <div class="st-actions"><button id="stSave" class="btn primary" type="button">Save</button></div>
     </section>
-    <section class="st-sec" aria-labelledby="stMemTitle">
+    <section class="st-sec" data-tab="personal" aria-labelledby="stMemTitle">
       <h3 id="stMemTitle">Memory</h3>
       <label class="field row"><span>Use saved memories in chats</span><input id="stMemOn" type="checkbox"></label>
       <div class="st-about">Quanty adds these notes to its replies in this app, including chats you already have. API requests never use them. Up to 100 notes, 500 characters each.</div>
@@ -185,11 +194,11 @@
       <div class="key-create"><input id="stMemNew" type="text" maxlength="500" placeholder="Add a note, for example I prefer metric units" aria-label="New memory" autocomplete="off"><button id="stMemAdd" class="btn primary" type="button">Add</button></div>
       <div class="st-row st-mem-foot"><div id="stMemCount" class="st-about"></div><button id="stMemClear" class="btn danger" type="button">Clear all memories</button></div>
     </section>
-    <section class="st-sec">
+    <section class="st-sec" data-tab="usage">
       <h3>Today's usage</h3>
       <div id="stUsage" class="usage"></div>
     </section>
-    <section class="st-sec" aria-labelledby="stKeysTitle">
+    <section class="st-sec" data-tab="api" aria-labelledby="stKeysTitle">
       <h3 id="stKeysTitle">API keys</h3>
       <div class="st-about">Use Quanty from your own apps with an OpenAI-compatible API. Requests count toward your daily limits and are not saved to your chats.</div>
       <div id="stKeyNew" class="key-new" hidden>
@@ -208,7 +217,7 @@
         <div class="st-about">Base URL: <code>https://ai.quantrinity.in/v1</code>. Models: <code>quanty-pro</code>, <code>quanty-fast</code>, <code>quanty-think</code>, <code>quanty-code</code>, <code>quanty-open</code>, <code>quanty-vision</code>. Streaming is supported. Limit: 60 requests per minute per key.</div>
       </details>
     </section>
-    <section class="st-sec" aria-labelledby="stConnTitle">
+    <section class="st-sec" data-tab="connectors" aria-labelledby="stConnTitle">
       <h3 id="stConnTitle">Connectors</h3>
       <div class="st-about">Let Quanty search, read and draft your QuantMail email in chat. Quanty never sends an email until you press Send on its card.</div>
       <ul id="stConns" class="key-list" aria-live="polite"></ul>
@@ -221,11 +230,11 @@
         <ul id="stConnAudit" class="conn-audit" aria-live="polite"></ul>
       </details>
     </section>
-    <section class="st-sec">
+    <section class="st-sec" data-tab="general">
       <h3>Keyboard shortcuts</h3>
       <dl id="stShortcuts" class="keys"></dl>
     </section>
-    <section class="st-sec">
+    <section class="st-sec" data-tab="data">
       <h3>Data controls</h3>
       <div class="st-row">
         <div><div class="st-label">Export data</div><div class="st-about">Download all your chats, messages, projects and memories as a JSON file.</div></div>
@@ -248,10 +257,11 @@
         <button id="stAcctDelete" class="btn danger" type="button" disabled><svg class="ic sm"><use href="#i-trash"/></svg>Delete account</button>
       </div>
     </section>
-    <section class="st-sec st-foot">
+    <section class="st-sec st-foot" data-tab="general">
       <div class="st-about">Quanty runs open-weight models (DeepSeek, Llama, GLM, Qwen, gpt-oss, Gemma, FLUX, Whisper) on Cloudflare. Your chats are private to your account.</div>
       <button id="stLogout" class="btn danger" type="button"><svg class="ic sm"><use href="#i-logout"/></svg>Sign out</button>
     </section>
+  </div>
   </div>
 </dialog>
 
