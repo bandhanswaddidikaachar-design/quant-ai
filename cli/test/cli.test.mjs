@@ -36,16 +36,24 @@ function io(overrides = {}) {
 }
 
 function tmpDir() {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'quanti-code-cli-'));
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'quanty-code-cli-'));
 }
 
 test('--help and --version', async () => {
   const a = io();
   assert.equal(await main(['--help'], a.deps), 0);
-  assert.match(a.stdout.text(), /quanti-code setup/);
+  assert.match(a.stdout.text(), /quanty setup/);
+  assert.match(a.stdout.text(), /quanti-code is still installed as an alias/);
   const b = io();
   assert.equal(await main(['--version'], b.deps), 0);
-  assert.match(b.stdout.text(), /^quanti-code \d+\.\d+\.\d+/);
+  assert.match(b.stdout.text(), /^quanty \d+\.\d+\.\d+/);
+});
+
+test('package.json keeps quanti-code as a bin alias of quanty', () => {
+  const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal(pkg.bin.quanty, 'bin/quanty.mjs');
+  assert.equal(pkg.bin['quanti-code'], 'bin/quanty.mjs');
+  assert.ok(fs.existsSync(new URL('../bin/quanty.mjs', import.meta.url)));
 });
 
 test('unknown args and "--" are forwarded to the launcher', async () => {
@@ -109,11 +117,11 @@ test('setup --yes writes, backs up, is idempotent and never stores the key', asy
   }
 });
 
-test('setup uses QUANTI_BASE_URL and --base-url, and rejects plain http', async () => {
+test('setup uses QUANTY_BASE_URL and --base-url, and rejects plain http', async () => {
   const dir = tmpDir();
   try {
     const file = path.join(dir, 'opencode.json');
-    const a = io({ env: { QUANTRINITY_API_KEY: KEY, QUANTI_BASE_URL: 'http://localhost:8787' } });
+    const a = io({ env: { QUANTRINITY_API_KEY: KEY, QUANTY_BASE_URL: 'http://localhost:8787' } });
     await main(['setup', '--dry-run', '--config', file], a.deps);
     assert.match(a.stdout.text(), /http:\/\/localhost:8787\/v1/);
 
@@ -124,6 +132,23 @@ test('setup uses QUANTI_BASE_URL and --base-url, and rejects plain http', async 
     const c = io();
     assert.equal(await main(['setup', '--dry-run', '--config', file, '--base-url', 'http://x.example'], c.deps), 1);
     assert.match(c.stderr.text(), /https/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('setup falls back to the pre-rebrand QUANTI_BASE_URL; QUANTY_BASE_URL wins when both are set', async () => {
+  const dir = tmpDir();
+  try {
+    const file = path.join(dir, 'opencode.json');
+    const a = io({ env: { QUANTRINITY_API_KEY: KEY, QUANTI_BASE_URL: 'http://localhost:8787' } });
+    await main(['setup', '--dry-run', '--config', file], a.deps);
+    assert.match(a.stdout.text(), /http:\/\/localhost:8787\/v1/);
+
+    const b = io({ env: { QUANTRINITY_API_KEY: KEY, QUANTY_BASE_URL: 'https://new.example', QUANTI_BASE_URL: 'https://old.example' } });
+    await main(['setup', '--dry-run', '--config', file], b.deps);
+    assert.match(b.stdout.text(), /https:\/\/new\.example\/v1/);
+    assert.ok(!b.stdout.text().includes('old.example'));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

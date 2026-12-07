@@ -22,7 +22,7 @@ const BASE = 'https://ai.quantrinity.in/v1';
 const KEY = 'qk_live_abcdefghijklmnopqrstWXYZ';
 
 function tmpDir() {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'quanti-code-test-'));
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'quanty-code-test-'));
 }
 
 test('normalizeBaseUrl appends /v1 and enforces https', () => {
@@ -85,12 +85,12 @@ test('mergeConfig builds the provider on an empty config', () => {
   assert.deepEqual(p.env, ['QUANTRINITY_API_KEY']);
   assert.equal(p.settings.baseURL, BASE);
   assert.deepEqual(Object.keys(p.models), [
-    'quanti-pro',
-    'quanti-fast',
-    'quanti-think',
-    'quanti-code',
-    'quanti-open',
-    'quanti-vision',
+    'quanty-pro',
+    'quanty-fast',
+    'quanty-think',
+    'quanty-code',
+    'quanty-open',
+    'quanty-vision',
   ]);
   assert.deepEqual(Object.keys(p.models), Object.keys(MODELS));
   assert.equal(config.model, DEFAULT_MODEL);
@@ -107,10 +107,11 @@ test('mergeConfig keeps user settings and other providers', () => {
     providers: {
       openai: { settings: { baseURL: 'https://proxy.example/v1' } },
       quantrinity: {
-        name: 'My Quanti',
+        name: 'My provider',
         env: ['OTHER_KEY'],
         headers: { 'X-Team': 'core' },
         settings: { baseURL: 'https://old.example/v1', chunkTimeout: 1000 },
+        // Pre-rebrand model id: the user's entry must survive untouched.
         models: { 'quanti-code': { name: 'Custom', limit: { context: 100 } }, extra: {} },
       },
     },
@@ -124,14 +125,15 @@ test('mergeConfig keeps user settings and other providers', () => {
   assert.equal(config.theme, 'dark');
   assert.deepEqual(config.providers.openai, existing.providers.openai);
   const p = config.providers.quantrinity;
-  assert.equal(p.name, 'My Quanti');
+  assert.equal(p.name, 'My provider');
   assert.deepEqual(p.env, ['OTHER_KEY', 'QUANTRINITY_API_KEY']);
   assert.deepEqual(p.headers, { 'X-Team': 'core' });
   assert.equal(p.settings.baseURL, BASE);
   assert.equal(p.settings.chunkTimeout, 1000);
   assert.deepEqual(p.models['quanti-code'], { name: 'Custom', limit: { context: 100 } });
   assert.deepEqual(p.models.extra, {});
-  assert.ok(p.models['quanti-vision']);
+  assert.deepEqual(p.models['quanty-code'], { name: 'Quanty Code' });
+  assert.ok(p.models['quanty-vision']);
   assert.ok(warnings.some((w) => /Default model stays/.test(w)));
 });
 

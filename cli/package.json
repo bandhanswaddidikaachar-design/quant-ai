@@ -1,11 +1,12 @@
 {
-  "name": "quanti-code",
+  "name": "quanty-code",
   "version": "0.1.0",
   "private": true,
-  "description": "Quanti Code: a launcher that configures and runs the OpenCode coding agent against the Quantrinity API",
+  "description": "Quanty Code: a launcher that configures and runs the OpenCode coding agent against the Quantrinity API",
   "type": "module",
   "bin": {
-    "quanti-code": "bin/quanti-code.mjs"
+    "quanty": "bin/quanty.mjs",
+    "quanti-code": "bin/quanty.mjs"
   },
   "files": [
     "bin",

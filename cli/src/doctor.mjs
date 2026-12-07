@@ -1,10 +1,10 @@
-// `quanti-code doctor`: checks the local setup without changing anything.
+// `quanty doctor`: checks the local setup without changing anything.
 
 import { spawnSync as nodeSpawnSync } from 'node:child_process';
 import { KEY_ENV, isValidKey, maskKey, redact } from './key.mjs';
 import { findExecutable } from './which.mjs';
 import { buildCmdInvocation, needsCmdShell, passwordWarnings } from './launcher.mjs';
-import { PROVIDER_ID, normalizeBaseUrl, readConfig } from './config.mjs';
+import { PROVIDER_ID, baseUrlFromEnv, normalizeBaseUrl, readConfig } from './config.mjs';
 
 export const MIN_NODE_MAJOR = 20;
 const ONLINE_TIMEOUT_MS = 10_000;
@@ -85,7 +85,7 @@ export async function runDoctor(opts = {}) {
     const v = getVersion(bin);
     if (!v) add('warn', 'OpenCode', `${bin} (version unknown)`);
     else if (v.major < 2) {
-      add('warn', 'OpenCode', `${v.raw} at ${bin}. Quanti Code writes OpenCode 2.x config; upgrade OpenCode for the provider to load.`);
+      add('warn', 'OpenCode', `${v.raw} at ${bin}. Quanty Code writes OpenCode 2.x config; upgrade OpenCode for the provider to load.`);
     } else add('ok', 'OpenCode', `${v.raw} at ${bin}`);
   }
 
@@ -96,7 +96,7 @@ export async function runDoctor(opts = {}) {
 
   let baseURL = null;
   try {
-    baseURL = normalizeBaseUrl(env.QUANTI_BASE_URL);
+    baseURL = normalizeBaseUrl(baseUrlFromEnv(env));
     add('ok', 'API base URL', baseURL);
   } catch (err) {
     add('fail', 'API base URL', err.message);
@@ -106,12 +106,12 @@ export async function runDoctor(opts = {}) {
     try {
       const { exists, config } = read(configPath);
       const provider = config?.providers?.[PROVIDER_ID];
-      if (!exists) add('warn', 'OpenCode config', `${configPath} does not exist. Run "quanti-code setup".`);
-      else if (!provider) add('warn', 'OpenCode config', `${configPath} has no "${PROVIDER_ID}" provider. Run "quanti-code setup".`);
+      if (!exists) add('warn', 'OpenCode config', `${configPath} does not exist. Run "quanty setup".`);
+      else if (!provider) add('warn', 'OpenCode config', `${configPath} has no "${PROVIDER_ID}" provider. Run "quanty setup".`);
       else {
         const cfgBase = provider?.settings?.baseURL;
         if (baseURL && cfgBase !== baseURL) {
-          add('warn', 'OpenCode config', `${configPath} points to ${cfgBase}, but the current base URL is ${baseURL}. Run "quanti-code setup" again.`);
+          add('warn', 'OpenCode config', `${configPath} points to ${cfgBase}, but the current base URL is ${baseURL}. Run "quanty setup" again.`);
         } else add('ok', 'OpenCode config', configPath);
       }
     } catch (err) {

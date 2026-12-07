@@ -110,8 +110,10 @@ test('runDoctor warns on OpenCode 1.x and config problems', async () => {
 });
 
 test('runDoctor checks base URL and password env', async () => {
-  const badBase = await runDoctor(baseOpts({ env: { QUANTRINITY_API_KEY: KEY, QUANTI_BASE_URL: 'http://evil.example' } }));
+  const badBase = await runDoctor(baseOpts({ env: { QUANTRINITY_API_KEY: KEY, QUANTY_BASE_URL: 'http://evil.example' } }));
   assert.equal(status(badBase, 'API base URL'), 'fail');
+  const legacyBase = await runDoctor(baseOpts({ env: { QUANTRINITY_API_KEY: KEY, QUANTI_BASE_URL: 'http://evil.example' } }));
+  assert.equal(status(legacyBase, 'API base URL'), 'fail', 'pre-rebrand QUANTI_BASE_URL is still read');
   const weak = await runDoctor(baseOpts({ env: { QUANTRINITY_API_KEY: KEY, OPENCODE_SERVER_PASSWORD: 'short' } }));
   assert.equal(status(weak, 'Server password'), 'warn');
   assert.ok(!formatChecks(weak.checks).includes('short '));
@@ -121,7 +123,7 @@ test('runDoctor --online calls GET /v1/models with the bearer key (mocked)', asy
   const calls = [];
   const fetchImpl = async (url, init) => {
     calls.push({ url, init });
-    return jsonResponse(200, { object: 'list', data: [{ id: 'quanti-pro' }, { id: 'quanti-code' }] });
+    return jsonResponse(200, { object: 'list', data: [{ id: 'quanty-pro' }, { id: 'quanty-code' }] });
   };
   const r = await runDoctor(baseOpts({ online: true, fetchImpl }));
   assert.equal(r.ok, true);

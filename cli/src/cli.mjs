@@ -7,6 +7,7 @@ import { parseArgs } from 'node:util';
 import { KEY_ENV, isValidKey, maskKey } from './key.mjs';
 import {
   DEFAULT_MODEL,
+  baseUrlFromEnv,
   configsEqual,
   defaultConfigDir,
   hasComments,
@@ -20,20 +21,21 @@ import {
 import { formatChecks, runDoctor } from './doctor.mjs';
 import { launch } from './launcher.mjs';
 
-const HELP = `Quanti Code: the OpenCode coding agent, set up for the Quantrinity API.
+const HELP = `Quanty Code: the OpenCode coding agent, set up for the Quantrinity API.
 
 Usage:
-  quanti-code [opencode args...]   Start OpenCode (the TUI when no args are given)
-  quanti-code run "<prompt>"       Run one prompt without the TUI (opencode run)
-  quanti-code setup [options]      Add the Quantrinity provider to the OpenCode config
-  quanti-code doctor [--online]    Check Node, OpenCode, the API key and the config
-  quanti-code -- <args...>         Pass args to OpenCode even if they look like ours
-  quanti-code --help | --version
+  quanty [opencode args...]        Start OpenCode (the TUI when no args are given)
+  quanty run "<prompt>"            Run one prompt without the TUI (opencode run)
+  quanty setup [options]           Add the Quantrinity provider to the OpenCode config
+  quanty doctor [--online]         Check Node, OpenCode, the API key and the config
+  quanty -- <args...>              Pass args to OpenCode even if they look like ours
+  quanty --help | --version
+  (quanti-code is still installed as an alias of quanty.)
 
 Setup options:
   --dry-run              Print the resulting config without writing it
   --config <file>        Config file to update (default: ~/.config/opencode/opencode.json[c])
-  --base-url <url>       API origin (default: $QUANTI_BASE_URL or https://ai.quantrinity.in)
+  --base-url <url>       API origin (default: $QUANTY_BASE_URL or https://ai.quantrinity.in)
   --set-default-model    Make ${DEFAULT_MODEL} the default model even if one is set
   --yes                  Write without asking (required when not run in a terminal)
 
@@ -43,7 +45,7 @@ Doctor options:
 
 Environment:
   ${KEY_ENV}    Your qk_live_ API key. Read at runtime; never written to disk.
-  QUANTI_BASE_URL        API origin override.
+  QUANTY_BASE_URL        API origin override (QUANTI_BASE_URL is still read as a fallback).
 
 Server, web, ACP and remote modes of OpenCode are refused.`;
 
@@ -94,7 +96,7 @@ async function cmdSetup(argv, io) {
     allowPositionals: false,
   });
 
-  const baseURL = normalizeBaseUrl(values['base-url'] ?? env.QUANTI_BASE_URL);
+  const baseURL = normalizeBaseUrl(values['base-url'] ?? baseUrlFromEnv(env));
   const file = io.resolveConfig(values.config);
   const { exists, config: current, text } = readConfig(file);
   const { config: next, warnings } = mergeConfig(current, {
@@ -138,7 +140,7 @@ async function cmdSetup(argv, io) {
   const { backup } = writeConfig(file, next);
   stdout.write(`${exists ? 'Updated' : 'Created'} ${file}\n`);
   if (backup) stdout.write(`Backup: ${backup}\n`);
-  stdout.write('Run "quanti-code doctor" to check the setup, then "quanti-code" to start.\n');
+  stdout.write('Run "quanty doctor" to check the setup, then "quanty" to start.\n');
   return 0;
 }
 
@@ -186,7 +188,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
         return 0;
       case '--version':
       case '-v':
-        io.stdout.write(`quanti-code ${readVersion()}\n`);
+        io.stdout.write(`quanty ${readVersion()}\n`);
         return 0;
       case 'setup':
         return await cmdSetup(rest, io);
@@ -198,7 +200,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
         return await io.launch(argv, { env: io.env, platform: io.platform, stderr: io.stderr });
     }
   } catch (err) {
-    io.stderr.write(`quanti-code: ${err.message}\n`);
+    io.stderr.write(`quanty: ${err.message}\n`);
     return 1;
   }
 }
