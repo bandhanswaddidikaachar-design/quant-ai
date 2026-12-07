@@ -201,10 +201,11 @@ async function login(req, env) {
   });
 }
 
+const CLEAR_COOKIE = `${COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
 async function logout(req, env) {
   const tok = getCookie(req, COOKIE);
   if (tok) await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?1').bind(await sha256hex(tok)).run();
-  return json({ ok: true }, 200, { 'set-cookie': `${COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0` });
+  return json({ ok: true }, 200, { 'set-cookie': CLEAR_COOKIE });
 }
 
 // ---------- conversations ----------
@@ -410,6 +411,48 @@ async function clearConversations(req, env, ctx, user) {
   ]);
   ctx.waitUntil(purgeUserMedia(env, user.id).catch((e) => console.error('purge', String(e).slice(0, 200))));
   return json({ ok: true, deleted: row ? row.n : 0 });
+}
+
+// ---------- account deletion ----------
+const ACCOUNT_DELETE_DAILY = 5;
+// The address shown in Settings: the QuantMail email, or handle@quantmail.in when the email is missing.
+const accountEmail = (u) => String(u.email || (u.handle ? u.handle + '@quantmail.in' : '')).trim().toLowerCase();
+
+// Every D1 row owned by userId, children before parents. Runs as one D1 batch (a single transaction).
+// Add new per-user tables here, in FK order.
+function userDeleteStatements(db, userId) {
+  const uPrefix = `u:${userId}:`;
+  return [
+    db.prepare('DELETE FROM shares WHERE user_id = ?1').bind(userId),
+    db.prepare('DELETE FROM api_keys WHERE user_id = ?1').bind(userId),
+    // >>> MERGE POINT (agent/qa-memory): delete `memories` and `projects` rows WHERE user_id = ?1 here.
+    // >>> If conversations.project_id references projects without ON DELETE SET NULL, move the projects delete after conversations.
+    db.prepare('DELETE FROM messages WHERE conversation_id IN (SELECT id FROM conversations WHERE user_id = ?1)').bind(userId),
+    db.prepare('DELETE FROM conversations WHERE user_id = ?1').bind(userId),
+    db.prepare('DELETE FROM sessions WHERE user_id = ?1').bind(userId),
+    // Exact prefix compare (substr, not LIKE: ids contain "_", a LIKE wildcard). The trailing ":" keeps u_ab from matching u_abc.
+    db.prepare('DELETE FROM counters WHERE substr(k, 1, ?2) = ?1').bind(uPrefix, uPrefix.length),
+    db.prepare('DELETE FROM users WHERE id = ?1').bind(userId),
+  ];
+}
+
+// D1 rows are gone when this resolves. R2 files under u/<id>/ are purged afterwards in waitUntil,
+// so a failed batch never leaves an account whose files were already removed.
+async function deleteUserData(env, ctx, userId) {
+  await env.DB.batch(userDeleteStatements(env.DB, userId));
+  ctx.waitUntil(purgeUserMedia(env, userId).catch((e) => console.error('purge', String(e).slice(0, 200))));
+}
+
+async function deleteAccount(req, env, ctx, user) {
+  if ((await bump(env, `u:${user.id}:${today()}:acctdel`, 1, DAY_TTL)) > ACCOUNT_DELETE_DAILY) {
+    return fail(429, 'DAILY_LIMIT', 'Too many account deletion attempts today. Try again tomorrow.');
+  }
+  const b = await readJson(req, 1000);
+  const want = accountEmail(user);
+  const got = typeof b.confirm === 'string' ? b.confirm.trim().toLowerCase() : '';
+  if (!want || got !== want) return fail(400, 'CONFIRM_MISMATCH', 'Type your account email to confirm.');
+  await deleteUserData(env, ctx, user.id);
+  return json({ ok: true }, 200, { 'set-cookie': CLEAR_COOKIE });
 }
 
 async function createConversation(env, user, title, model) {
@@ -1465,6 +1508,7 @@ async function handle(req, env, ctx) {
   if (path.startsWith('/media/') && method === 'GET') return media(req, env, user, url);
   if (path === '/api/me' && method === 'GET') return json({ user: publicUser(user), settings: parseSettings(user) });
   if (path === '/api/settings' && method === 'PUT') return putSettings(req, env, user);
+  if (path === '/api/account' && method === 'DELETE') return deleteAccount(req, env, ctx, user);
   if (path === '/api/usage' && method === 'GET') return usage(env, user);
   if (path === '/api/conversations' && method === 'GET') return listConversations(env, user, url);
   const cm = path.match(/^\/api\/conversations\/([A-Za-z0-9_]{1,40})$/);
