@@ -189,6 +189,8 @@ kbd.kbd{font:11px var(--mono);color:var(--fg3);margin-left:auto}
 .main.is-home .disclaimer{margin-top:auto;padding-top:var(--s3)}
 .suggest{display:none;flex-wrap:wrap;justify-content:center;gap:var(--s2);margin-top:var(--s4)}
 .main.is-home .suggest{display:flex}
+/* The empty #messages box keeps its padding otherwise, which overflows .thread and shows a scrollbar. */
+.main.is-home .messages{padding:0}
 .sg{display:inline-flex;align-items:center;gap:var(--s2);height:38px;padding:0 var(--s4);border-radius:var(--r-pill);border:1px solid var(--line2);background:transparent;color:var(--fg2);font-size:14px;font-weight:500;transition:background-color .15s,color .15s,border-color .15s}
 .sg:hover{background:var(--bg3);color:var(--fg)}
 .sg .ic{color:var(--fg3)}
