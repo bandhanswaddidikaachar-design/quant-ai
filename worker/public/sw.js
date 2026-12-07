@@ -1,4 +1,4 @@
-/* Quanti service worker: network-first app shell. Never caches API, media or the preview sandbox. */
+/* Quanti service worker: network-first app shell. Never caches API (incl. /api/admin), media, /admin or the preview sandbox. */
 'use strict';
 const CACHE = 'quanti-__BUILD__';
 const SHELL = ['/', '/boot.js', '/app.css', '/app.js', '/md.js', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon-512.png'];
@@ -26,6 +26,8 @@ self.addEventListener('fetch', (e) => {
   if (url.origin !== self.location.origin) return;
   const p = url.pathname;
   if (p.startsWith('/api/') || p.startsWith('/media/') || p.startsWith('/s/') || p === '/sandbox' || p === '/health' || p === '/sw.js') return;
+  // Admin page and its assets: always straight to the network, never cached or answered with the app shell.
+  if (p === '/admin' || p.startsWith('/admin/') || p.startsWith('/admin.')) return;
 
   const isNav = req.mode === 'navigate';
   const key = isNav ? '/' : SHELL.includes(p) ? p : null;
