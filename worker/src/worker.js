@@ -6,13 +6,20 @@ const SESSION_MS = 30 * 24 * 3600 * 1000;
 const COOKIE = '__Host-qs';
 const enc = new TextEncoder();
 
+// ctx: context window in tokens. tools: the model's published Workers AI schema accepts
+// OpenAI-style `tools`/`tool_choice`, assistant `tool_calls` and `tool` messages with
+// `tool_call_id`, and returns `tool_calls` with string `arguments`.
+// Source for both: https://developers.cloudflare.com/workers-ai/models/<model-slug>/
+// (model page plus its sync-input.json / sync-output.json schema).
+// fast and open are listed as "Function calling: Yes", but their published message schema has
+// no tool_calls / tool_call_id, so they are not used for tool requests.
 const MODELS = [
-  { key: 'pro', id: '@cf/deepseek-ai/deepseek-v4.1-flash-1017', name: 'Quanty Pro', engine: 'DeepSeek V4.1 Flash', desc: 'Smart all-rounder with long context. Turn on Think for harder questions.', reasoning: 'toggle', vision: false, maxTokens: 8192 },
-  { key: 'fast', id: '@cf/meta/llama-4-scout-17b-16e-instruct', name: 'Quanty Fast', engine: 'Llama 4 Scout 17B', desc: 'Quickest replies. Understands images.', reasoning: 'none', vision: true, maxTokens: 4096 },
-  { key: 'think', id: '@cf/zai-org/glm-5.3', name: 'Quanty Think', engine: 'GLM-5.3', desc: 'Strongest reasoning for hard problems. Daily limit applies.', reasoning: 'always', vision: false, maxTokens: 8192, premium: true },
-  { key: 'code', id: '@cf/qwen/qwen3.8-27b', name: 'Quanty Code', engine: 'Qwen 3.8 27B', desc: 'Programming, debugging and code review.', reasoning: 'always', vision: false, maxTokens: 8192 },
-  { key: 'open', id: '@cf/openai/gpt-oss-120b', name: 'Quanty Open', engine: 'gpt-oss-120b', desc: 'Open-weight reasoning model from OpenAI.', reasoning: 'always', vision: false, maxTokens: 8192 },
-  { key: 'vision', id: '@cf/google/gemma-4-26b-a4b-it', name: 'Quanty Vision', engine: 'Gemma 4 26B', desc: 'Careful reading of images, screenshots and charts.', reasoning: 'always', vision: true, maxTokens: 4096 },
+  { key: 'pro', id: '@cf/deepseek-ai/deepseek-v4.1-flash-1017', name: 'Quanty Pro', engine: 'DeepSeek V4.1 Flash', desc: 'Smart all-rounder with long context. Turn on Think for harder questions.', reasoning: 'toggle', vision: false, maxTokens: 8192, ctx: 1048576, tools: true },
+  { key: 'fast', id: '@cf/meta/llama-4-scout-17b-16e-instruct', name: 'Quanty Fast', engine: 'Llama 4 Scout 17B', desc: 'Quickest replies. Understands images.', reasoning: 'none', vision: true, maxTokens: 4096, ctx: 131000, tools: false },
+  { key: 'think', id: '@cf/zai-org/glm-5.3', name: 'Quanty Think', engine: 'GLM-5.3', desc: 'Strongest reasoning for hard problems. Daily limit applies.', reasoning: 'always', vision: false, maxTokens: 8192, premium: true, ctx: 1048576, tools: true },
+  { key: 'code', id: '@cf/qwen/qwen3.8-27b', name: 'Quanty Code', engine: 'Qwen 3.8 27B', desc: 'Programming, debugging and code review.', reasoning: 'always', vision: false, maxTokens: 8192, ctx: 262144, tools: true },
+  { key: 'open', id: '@cf/openai/gpt-oss-120b', name: 'Quanty Open', engine: 'gpt-oss-120b', desc: 'Open-weight reasoning model from OpenAI.', reasoning: 'always', vision: false, maxTokens: 8192, ctx: 128000, tools: false },
+  { key: 'vision', id: '@cf/google/gemma-4-26b-a4b-it', name: 'Quanty Vision', engine: 'Gemma 4 26B', desc: 'Careful reading of images, screenshots and charts.', reasoning: 'always', vision: true, maxTokens: 4096, ctx: 256000, tools: true },
 ];
 // Null prototype so lookups like MODEL_BY_KEY['constructor'] return undefined.
 const MODEL_BY_KEY = Object.assign(Object.create(null), Object.fromEntries(MODELS.map((m) => [m.key, m])));
@@ -1178,7 +1185,12 @@ async function revokeKey(env, user, id) {
 const V1_CREATED = 1767225600;
 const V1_RPM = 60;
 const V1_MAX_BODY = 12_000_000;
-const V1_MAX_TEXT = 120000;
+// Context budget. Tokens are estimated as characters / 3.5 over everything sent upstream
+// (message text, tool definitions, assistant tool_calls, tool results), plus a fixed cost
+// per message and per image. Real tokenizers differ by model; this is a guard, not a count.
+const V1_CHARS_PER_TOKEN = 3.5;
+const V1_MSG_TOKENS = 4;
+const V1_IMAGE_TOKENS = 1000;
 const V1_MAX_IMAGE = 5 * 1024 * 1024;
 const V1_MAX_IMAGES = 4;
 const V1_MAX_MESSAGES = 200;
@@ -1348,11 +1360,15 @@ function v1ParseMessages(raw) {
       throw v1Bad(`${p}.content must be a string or an array of content parts.`, `${p}.content`);
     }
     if (role === 'user') hasUser = true;
-    if (chars > V1_MAX_TEXT) throw v1Bad(`Messages are too long (at most ${V1_MAX_TEXT} characters in total).`, 'messages', 'context_length_exceeded');
   }
   if (!hasUser) throw v1Bad('At least one user message is required.', 'messages');
   return { messages: out, chars, images };
 }
+
+// Estimated prompt tokens for `chars` characters of text spread over `count` messages with `images` images.
+const v1PromptTokens = (chars, count, images) => Math.ceil(chars / V1_CHARS_PER_TOKEN) + count * V1_MSG_TOKENS + images * V1_IMAGE_TOKENS;
+const v1MaxTokens = (P, m) => Math.min(P.maxTokens ?? m.maxTokens, m.maxTokens);
+const v1Fits = (P, m, promptTokens) => promptTokens + v1MaxTokens(P, m) <= m.ctx;
 
 function v1Params(body) {
   if (body.model === undefined || body.model === null || body.model === '') throw v1Bad("'model' is required. Call GET /v1/models for the list.", 'model');
@@ -1473,10 +1489,10 @@ function v1Finish(acc, maxTokens) {
   if (!acc.finish && acc.usage && Number.isFinite(acc.usage.completion_tokens) && acc.usage.completion_tokens >= maxTokens) return 'length';
   return 'stop';
 }
-function v1Usage(acc, promptChars) {
+function v1Usage(acc, promptTokens) {
   const u = acc.usage || {};
-  const p = Number.isFinite(u.prompt_tokens) ? u.prompt_tokens : Math.ceil(promptChars / 4);
-  const c = Number.isFinite(u.completion_tokens) ? u.completion_tokens : Math.ceil((acc.content.length + acc.reasoning.length) / 4);
+  const p = Number.isFinite(u.prompt_tokens) ? u.prompt_tokens : promptTokens;
+  const c = Number.isFinite(u.completion_tokens) ? u.completion_tokens : Math.ceil((acc.content.length + acc.reasoning.length) / V1_CHARS_PER_TOKEN);
   return { prompt_tokens: p, completion_tokens: c, total_tokens: p + c };
 }
 
@@ -1484,8 +1500,13 @@ async function v1Chat(req, env, ctx, user, base) {
   const body = await v1ReadBody(req);
   const P = v1Params(body);
   const { messages, chars, images } = v1ParseMessages(body.messages);
+  const promptTokens = v1PromptTokens(chars, messages.length, images);
   let model = P.model;
   if (images && !model.vision) model = MODEL_BY_KEY.fast;
+  if (!v1Fits(P, model, promptTokens)) {
+    const mt = v1MaxTokens(P, model);
+    throw v1Bad(`This request needs about ${promptTokens} prompt tokens plus ${mt} for the reply, but quanty-${model.key} has a context window of ${model.ctx} tokens. Shorten the messages or lower max_tokens.`, 'messages', 'context_length_exceeded');
+  }
   const q = await v1Quota(env, user, model);
 
   const candidates = [model];
@@ -1494,7 +1515,8 @@ async function v1Chat(req, env, ctx, user, base) {
   let upstream = null, used = null, maxTokens = 0;
   for (const m of candidates) {
     if (images && !m.vision) continue;
-    maxTokens = Math.min(P.maxTokens ?? m.maxTokens, m.maxTokens);
+    if (!v1Fits(P, m, promptTokens)) continue;
+    maxTokens = v1MaxTokens(P, m);
     const params = { messages, stream: true, max_tokens: maxTokens };
     if (P.temperature != null) params.temperature = P.temperature;
     if (P.topP != null) params.top_p = P.topP;
@@ -1529,7 +1551,7 @@ async function v1Chat(req, env, ctx, user, base) {
     return json({
       id, object: 'chat.completion', created, model: modelId,
       choices: [{ index: 0, message, logprobs: null, finish_reason: v1Finish(acc, maxTokens) }],
-      usage: v1Usage(acc, chars),
+      usage: v1Usage(acc, promptTokens),
     }, 200, base);
   }
 
@@ -1560,7 +1582,7 @@ async function v1Chat(req, env, ctx, user, base) {
       await send(data({ error: { message: 'The model failed while answering. Try again.', type: 'server_error', param: null, code: 'upstream_error' } }));
     } else {
       await send(chunk({}, v1Finish(acc, maxTokens)));
-      if (P.includeUsage) await send(data({ id, object: 'chat.completion.chunk', created, model: modelId, choices: [], usage: v1Usage(acc, chars) }));
+      if (P.includeUsage) await send(data({ id, object: 'chat.completion.chunk', created, model: modelId, choices: [], usage: v1Usage(acc, promptTokens) }));
     }
     await send('data: [DONE]\n\n');
     try { await writer.close(); } catch { /* client gone */ }

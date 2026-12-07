@@ -437,7 +437,7 @@ test('validation errors are 400/404 and do not use quota', async () => {
     [chatBody({ messages: [{ role: 'wizard', content: 'x' }] }), 400, 'messages[0].role', null],
     [chatBody({ messages: [{ role: 'user', content: 42 }] }), 400, 'messages[0].content', null],
     [chatBody({ messages: [{ role: 'user', content: [{ type: 'audio' }] }] }), 400, 'messages[0].content[0].type', null],
-    [chatBody({ messages: [{ role: 'user', content: 'x'.repeat(120001) }] }), 400, 'messages', 'context_length_exceeded'],
+    [chatBody({ messages: [{ role: 'user', content: 'x'.repeat(450000) }] }), 400, 'messages', 'context_length_exceeded'],
     [chatBody({ messages: Array.from({ length: 201 }, () => ({ role: 'user', content: 'x' })) }), 400, 'messages', null],
     [chatBody({ temperature: 3 }), 400, 'temperature', null],
     [chatBody({ temperature: '1' }), 400, 'temperature', null],
