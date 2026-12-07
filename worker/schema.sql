@@ -73,3 +73,7 @@ CREATE TABLE IF NOT EXISTS shares (
 );
 CREATE INDEX IF NOT EXISTS idx_shares_conv ON shares(conversation_id);
 CREATE INDEX IF NOT EXISTS idx_shares_user ON shares(user_id);
+-- Admin stats aggregates (migration 0005).
+CREATE INDEX IF NOT EXISTS idx_msg_created ON messages(created_at);
+CREATE INDEX IF NOT EXISTS idx_users_created ON users(created_at);
+CREATE INDEX IF NOT EXISTS idx_sessions_created ON sessions(created_at);
