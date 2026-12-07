@@ -253,6 +253,7 @@
     S.loading = false;
     cancelEdit();
     closePreview();
+    clearToolActs();
     if (push && location.pathname !== '/') history.pushState(null, '', '/');
     renderMessages();
     renderConvs();
@@ -269,6 +270,7 @@
     S.loading = true;
     cancelEdit();
     closePreview();
+    clearToolActs();
     syncShareBtn();
     if (push) history.pushState(null, '', '/c/' + id);
     renderMessages();
@@ -285,6 +287,7 @@
       renderMessages();
       scrollBottom();
       setTitle();
+      loadActions(id, seq);
     } catch (e) {
       if (seq !== S.seq) return;
       S.loading = false;
@@ -1272,6 +1275,7 @@
     const seq = S.seq;
     let gotMeta = false;
     setBusy(true);
+    clearToolChips();
 
     const finish = () => {
       if (asst._fin) return;
@@ -1327,6 +1331,12 @@
           if (c) { c.title = ev.v; renderConvs(); setTitle(); }
           break;
         }
+        case 'tool':
+          toolChip(ev);
+          break;
+        case 'action':
+          if (ev.action) renderActionCard(ev.action, true);
+          break;
         default:
       }
     };
@@ -1534,6 +1544,7 @@
     E.settings.showModal();
     loadUsage();
     loadKeys();
+    loadConns();
     loadMemory();
   }
   async function loadUsage() {
@@ -1642,6 +1653,191 @@
   $('stKeyDone').addEventListener('click', hideFreshKey);
   $('stKeySnippetCopy').addEventListener('click', (e) => copyText($('stKeySnippet').textContent, e.currentTarget));
   E.settings.addEventListener('close', hideFreshKey);
+  // ---------- connectors (settings) ----------
+  const cn = { list: $('stConns'), key: $('stConnKey'), save: $('stConnSave'), audit: $('stConnAudit'), auditBox: $('stConnAuditBox') };
+  function stamp(ms) {
+    try { return new Date(ms).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); } catch { return ''; }
+  }
+  function renderConns(list) {
+    cn.list.textContent = '';
+    for (const c of list) {
+      const li = el('li', 'key-item');
+      const meta = el('div', 'key-meta');
+      const top = el('span', 'key-name conn-name', c.name);
+      const st = c.connected ? ['Connected', 'badge acc'] : c.status === 'invalid' ? ['Reconnect needed', 'badge warn'] : ['Not connected', 'badge'];
+      top.append(el('span', st[1], st[0]));
+      meta.append(top);
+      const sub = el('span', 'key-sub');
+      if (c.status === 'invalid') sub.textContent = 'QuantMail did not accept this key. Paste a new full_access key to reconnect.';
+      else if (c.hint) {
+        sub.append(el('code', '', c.hint), document.createTextNode(` · Connected ${keyDate(c.connectedAt)} · ${c.lastUsedAt ? 'Last used ' + keyDate(c.lastUsedAt) : 'Not used yet'}`));
+      } else sub.textContent = 'Search, read and draft email. Every send waits for your OK.';
+      meta.append(sub, el('span', 'key-sub', 'Scope: ' + c.scope));
+      li.append(meta);
+      if (c.hint) {
+        const rm = el('button', 'btn danger', 'Disconnect');
+        rm.type = 'button';
+        rm.addEventListener('click', () => disconnectConn(c, rm));
+        li.append(rm);
+      }
+      cn.list.append(li);
+    }
+    const q = list.find((c) => c.id === 'quantmail');
+    cn.save.textContent = q && q.hint ? (q.connected ? 'Replace key' : 'Reconnect') : 'Connect';
+  }
+  async function loadConns() {
+    cn.key.value = '';
+    cn.list.textContent = '';
+    cn.list.append(el('li', 'key-empty', 'Loading…'));
+    try {
+      renderConns((await apiJson('/api/connectors')).connectors || []);
+    } catch (e) {
+      cn.list.textContent = '';
+      cn.list.append(el('li', 'key-empty', e.message));
+    }
+    if (cn.auditBox.open) loadConnAudit();
+  }
+  async function connectConn() {
+    const key = cn.key.value.trim();
+    if (!key) { toast('Paste your QuantMail API key first.', true); cn.key.focus(); return; }
+    if (!/^qm_live_/.test(key)) { toast('That does not look like a QuantMail API key. It starts with qm_live_.', true); cn.key.focus(); return; }
+    cn.save.disabled = true;
+    try {
+      await apiJson('/api/connectors/quantmail', { method: 'PUT', body: { key } });
+      cn.key.value = '';
+      toast('QuantMail connected');
+      await loadConns();
+    } catch (e) { toast(e.message, true); } finally { cn.save.disabled = false; }
+  }
+  async function disconnectConn(c, btn) {
+    if (!confirm(`Disconnect ${c.name}? Quanty loses access, and any email waiting for your OK is cancelled.`)) return;
+    btn.disabled = true;
+    try {
+      await apiJson('/api/connectors/' + encodeURIComponent(c.id), { method: 'DELETE' });
+      toast(`${c.name} disconnected`);
+      await loadConns();
+    } catch (e) { toast(e.message, true); btn.disabled = false; }
+  }
+  const AUDIT_LABEL = { connect: 'Connected', disconnect: 'Disconnected', propose: 'Prepared an email for review', send: 'Sent an email', cancel: 'Cancelled an email' };
+  async function loadConnAudit() {
+    cn.audit.textContent = '';
+    cn.audit.append(el('li', 'key-empty', 'Loading…'));
+    try {
+      const rows = (await apiJson('/api/connectors/audit?limit=20')).audit || [];
+      cn.audit.textContent = '';
+      if (!rows.length) { cn.audit.append(el('li', 'key-empty', 'No activity yet.')); return; }
+      for (const r of rows) {
+        const bad = r.status && r.status !== 'ok';
+        let label = r.action === 'tool' ? (TOOL_TEXT[r.tool] || ['Used a tool'])[1] || 'Used a tool' : AUDIT_LABEL[r.action] || r.action;
+        if (bad) label = r.action === 'send' ? 'Email not sent' : label + ' (failed)';
+        const li = el('li', bad ? 'conn-ev bad' : 'conn-ev');
+        li.append(el('span', 'conn-when', stamp(r.at)), el('span', 'conn-what', label + (r.detail ? ' · ' + r.detail : '')));
+        cn.audit.append(li);
+      }
+    } catch (e) {
+      cn.audit.textContent = '';
+      cn.audit.append(el('li', 'key-empty', e.message));
+    }
+  }
+  cn.save.addEventListener('click', connectConn);
+  cn.key.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); connectConn(); } });
+  cn.auditBox.addEventListener('toggle', () => { if (cn.auditBox.open) loadConnAudit(); });
+  E.settings.addEventListener('close', () => { cn.key.value = ''; });
+
+  // ---------- tool status and confirmation cards (chat) ----------
+  const tc = { chips: $('toolChips'), cards: $('toolCards') };
+  const TOOL_TEXT = {
+    quantmail_search: ['Searching your email…', 'Searched your email', 'Email search failed'],
+    quantmail_read_thread: ['Reading an email thread…', 'Read an email thread', 'Reading the thread failed'],
+    quantmail_create_draft: ['Creating a draft…', 'Created a draft', 'Creating the draft failed'],
+    quantmail_send: ['Preparing an email…', 'Prepared an email for you to review', 'Preparing the email failed'],
+  };
+  function clearToolChips() { tc.chips.textContent = ''; }
+  function clearToolActs() { tc.chips.textContent = ''; tc.cards.textContent = ''; }
+  function keepBottom(fn) {
+    const stick = nearBottom();
+    fn();
+    if (stick) scrollBottom();
+  }
+  function toolChip(ev) {
+    const name = String(ev.name || '');
+    const text = TOOL_TEXT[name] || ['Using a tool…', 'Used a tool', 'A tool failed'];
+    const state = ev.state === 'error' ? 'error' : ev.state === 'done' ? 'done' : 'running';
+    keepBottom(() => {
+      let c = [...tc.chips.children].reverse().find((n) => n.dataset.tool === name && n.dataset.state === 'running');
+      if (!c || state === 'running') {
+        c = el('span', 'tool-chip');
+        c.dataset.tool = name;
+        tc.chips.append(c);
+      }
+      c.dataset.state = state;
+      c.textContent = text[state === 'running' ? 0 : state === 'done' ? 1 : 2];
+    });
+  }
+  const ACTION_DONE = { done: 'Sent.', cancelled: 'Cancelled. Nothing was sent.', expired: 'Expired. Nothing was sent.' };
+  function renderActionCard(a, fresh) {
+    if (!a || !a.id) return;
+    if (a.conversationId && S.convId && a.conversationId !== S.convId) return;
+    const card = el('div', 'ta-card');
+    card.dataset.id = a.id;
+    card.dataset.status = a.status;
+    card.setAttribute('role', 'group');
+    card.setAttribute('aria-label', 'Email waiting for your OK');
+    const head = el('div', 'ta-head');
+    head.append(icon('send', 'sm'), el('b', '', a.status === 'pending' ? 'Send this email?' : 'Email'));
+    card.append(head);
+    const rows = el('dl', 'ta-rows');
+    const row = (k, v) => { if (v) rows.append(el('dt', '', k), el('dd', '', v)); };
+    row('To', (a.to || []).join(', '));
+    row('Cc', (a.cc || []).join(', '));
+    row('Bcc', (a.bcc || []).join(', '));
+    row('Subject', a.subject || '(no subject)');
+    card.append(rows, el('div', 'ta-body', a.body || ''));
+    const foot = el('div', 'ta-foot');
+    if (a.status === 'pending') {
+      const exp = a.expiresAt ? `Nothing is sent until you press Send. Expires at ${new Date(a.expiresAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}.` : 'Nothing is sent until you press Send.';
+      const send = el('button', 'btn primary', 'Send');
+      const cancel = el('button', 'btn', 'Cancel');
+      send.type = 'button';
+      cancel.type = 'button';
+      const decide = async (what) => {
+        send.disabled = true;
+        cancel.disabled = true;
+        try {
+          const data = await apiJson(`/api/actions/${encodeURIComponent(a.id)}/${what}`, { method: 'POST', body: {} });
+          renderActionCard(data.action || { ...a, status: what === 'confirm' ? 'done' : 'cancelled' });
+          if (data.action && data.action.status === 'failed') toast('The email was not sent.', true);
+        } catch (e) {
+          if (e.status === 404 || e.status === 409 || e.status === 410) {
+            renderActionCard({ ...a, status: e.status === 410 ? 'expired' : 'closed', note: e.message });
+          } else {
+            toast(e.message, true);
+            send.disabled = false;
+            cancel.disabled = false;
+          }
+        }
+      };
+      send.addEventListener('click', () => decide('confirm'));
+      cancel.addEventListener('click', () => decide('cancel'));
+      foot.append(el('span', 'ta-note', exp), send, cancel);
+    } else {
+      const err = a.status === 'failed' ? 'Not sent. ' + ((a.result && a.result.error) || 'Sending failed.') : '';
+      foot.append(el('span', 'ta-note ' + (a.status === 'done' ? 'ok' : a.status === 'failed' ? 'bad' : ''), err || ACTION_DONE[a.status] || a.note || 'This request is closed.'));
+    }
+    card.append(foot);
+    keepBottom(() => {
+      const old = [...tc.cards.children].find((n) => n.dataset.id === a.id);
+      if (old) old.replaceWith(card); else tc.cards.append(card);
+    });
+    if (fresh && a.status === 'pending' && !coarse()) foot.querySelector('.btn.primary')?.focus({ preventScroll: true });
+  }
+  async function loadActions(id, seq) {
+    try {
+      const data = await apiJson('/api/conversations/' + encodeURIComponent(id) + '/actions');
+      if (seq !== S.seq || S.convId !== id) return;
+      for (const a of data.actions || []) renderActionCard(a);
+    } catch { /* cards are optional; the chat still works */ }
+  }
   // ---------- memory (settings) ----------
   const mm = { list: $('stMems'), on: $('stMemOn'), input: $('stMemNew'), add: $('stMemAdd'), count: $('stMemCount'), clear: $('stMemClear') };
   function renderMemory() {

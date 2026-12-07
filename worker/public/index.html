@@ -112,6 +112,7 @@
           <p id="emptyProj" class="empty-proj" hidden></p>
         </div>
         <div id="messages" class="messages" aria-live="polite"></div>
+        <div id="toolActs" class="tool-acts"><div id="toolChips" class="tool-chips" aria-live="polite"></div><div id="toolCards" class="tool-cards" aria-live="polite"></div></div>
       </section>
       <aside id="preview" class="preview" aria-label="Preview" hidden>
         <div class="pv-head">
@@ -202,6 +203,20 @@
   -d '{"model":"quanty-pro","messages":[{"role":"user","content":"Hello"}]}'</pre><button id="stKeySnippetCopy" class="btn" type="button">Copy</button></div>
         <div class="st-about">Base URL: <code>https://ai.quantrinity.in/v1</code>. Models: <code>quanty-pro</code>, <code>quanty-fast</code>, <code>quanty-think</code>, <code>quanty-code</code>, <code>quanty-open</code>, <code>quanty-vision</code>. Streaming is supported. Limit: 60 requests per minute per key.</div>
       </details>
+    </section>
+    <section class="st-sec" aria-labelledby="stConnTitle">
+      <h3 id="stConnTitle">Connectors</h3>
+      <div class="st-about">Let Quanty search, read and draft your QuantMail email in chat. Quanty never sends an email until you press Send on its card.</div>
+      <ul id="stConns" class="key-list" aria-live="polite"></ul>
+      <div class="conn-form">
+        <div class="key-create"><input id="stConnKey" type="password" maxlength="210" placeholder="qm_live_…" aria-label="QuantMail API key" spellcheck="false" autocomplete="off"><button id="stConnSave" class="btn primary" type="button">Connect</button></div>
+        <div class="st-about">Paste a QuantMail API key with <b>full_access</b> permission. A sending_access key cannot read or draft mail. Quanty stores the key encrypted and shows only its first and last characters.</div>
+      </div>
+      <details id="stConnAuditBox" class="key-help">
+        <summary>Recent activity</summary>
+        <ul id="stConnAudit" class="conn-audit" aria-live="polite"></ul>
+      </details>
+    </section>
     <section class="st-sec">
       <h3>Keyboard shortcuts</h3>
       <dl id="stShortcuts" class="keys"></dl>
