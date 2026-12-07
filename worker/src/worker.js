@@ -2040,11 +2040,13 @@ async function handle(req, env, ctx) {
 
 const CONNECT_DAILY = 30;
 async function connectConnector(req, env, user, id) {
+  const b = await readJson(req, 2000);
+  // Validate first, so a malformed paste does not use up the daily allowance (review L4).
+  const key = connectors.validateConnectorKey(id, b && typeof b.key === 'string' ? b.key : '');
   if ((await bump(env, `u:${user.id}:${today()}:conn`, 1, DAY_TTL)) > CONNECT_DAILY) {
     return fail(429, 'DAILY_LIMIT', 'Too many connector changes today. Try again tomorrow.');
   }
-  const b = await readJson(req, 2000);
-  const saved = await connectors.saveConnectorToken(env, user.id, id, typeof b.key === 'string' ? b.key : '');
+  const saved = await connectors.saveConnectorToken(env, user.id, id, key);
   await connectors.audit(env, user.id, id, 'connect', { detail: saved.hint });
   return json({ connector: saved });
 }

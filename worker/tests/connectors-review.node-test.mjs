@@ -229,6 +229,16 @@ test('review: 30/day connect rate limit is per user and enforced', async () => {
   assert.equal((await put('uB', KEY_B)).status, 200, 'other user is not limited');
 });
 
+test('L4: malformed keys are rejected before the daily connect counter is bumped', async () => {
+  const { put, db } = setup();
+  for (let i = 0; i < 40; i++) assert.equal((await put('uA', 'not-a-key-' + i)).status, 400, 'bad paste ' + (i + 1));
+  const bumped = db.prepare("SELECT COALESCE(SUM(n), 0) n FROM counters WHERE k LIKE 'u:uA:%:conn'").get().n;
+  assert.equal(bumped, 0, 'bad pastes must not count');
+  for (let i = 0; i < 30; i++) assert.equal((await put('uA', KEY_A)).status, 200, 'connect ' + (i + 1));
+  assert.equal((await put('uA', KEY_A)).status, 429);
+  assert.equal((await put('uA', 'still-bad')).status, 400, 'a malformed key reports 400 even when limited');
+});
+
 test('review: GET responses expose only status, scope and a masked hint', async () => {
   const { put, call } = setup();
   const saved = await (await put('uA', KEY_A)).text();

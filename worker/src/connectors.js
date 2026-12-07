@@ -93,11 +93,17 @@ export function connectorInfo(connector) {
   return Object.prototype.hasOwnProperty.call(CONNECTORS, connector) ? CONNECTORS[connector] : null;
 }
 
-export async function saveConnectorToken(env, userId, connector, secret) {
+// Throws unless `secret` is a well-formed key for `connector`; returns the trimmed key.
+export function validateConnectorKey(connector, secret) {
   const info = connectorInfo(connector);
   if (!info) throw new ConnectorError(404, 'UNKNOWN_CONNECTOR', 'Unknown connector.');
   if (typeof secret !== 'string' || !info.keyRe.test(secret.trim())) throw new ConnectorError(400, 'BAD_KEY', `That does not look like a ${info.name} key.`);
-  const s = secret.trim();
+  return secret.trim();
+}
+
+export async function saveConnectorToken(env, userId, connector, secret) {
+  const s = validateConnectorKey(connector, secret);
+  const info = connectorInfo(connector);
   const e = await encryptSecret(env, userId, connector, s);
   const t = Date.now();
   // Replacing the key also cancels pending actions, as disconnect does, so a send prepared under the
