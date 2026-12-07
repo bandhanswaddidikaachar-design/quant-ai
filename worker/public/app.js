@@ -16,12 +16,14 @@
     reason: lsGet('quanti.reason') === '1', search: '',
     rec: null, recTimer: 0, audio: null, audioMsg: null,
     pvHtml: '', pvCode: '', menuConv: null,
+    projects: [], projId: null, mem: null,
   };
 
   const E = {
     splash: $('splash'), splashMsg: $('splashMsg'), splashRetry: $('splashRetry'),
     login: $('login'), lgForm: $('lgForm'), lgId: $('lgId'), lgPw: $('lgPw'), lgErr: $('lgErr'), lgBtn: $('lgBtn'),
     app: $('app'), sidebar: $('sidebar'), backdrop: $('backdrop'), convList: $('convList'), search: $('search'),
+    projList: $('projList'), emptyProj: $('emptyProj'),
     avatar: $('avatar'), userName: $('userName'), modelBtn: $('modelBtn'), modelName: $('modelName'), modelMenu: $('modelMenu'),
     thread: $('thread'), empty: $('empty'), greet: $('greet'), messages: $('messages'), jump: $('jump'),
     input: $('input'), sendBtn: $('sendBtn'), attachBtn: $('attachBtn'), fileInput: $('fileInput'), thinkBtn: $('thinkBtn'),
@@ -205,7 +207,9 @@
     E.avatar.textContent = name.slice(0, 1);
     renderModelMenu();
     updateComposer();
+    S.projId = null;
     loadConvs();
+    loadProjects();
     route();
   }
 
@@ -323,12 +327,13 @@
   function renderConvs() {
     const list = E.convList;
     list.textContent = '';
-    if (!S.convs.length) {
-      list.append(el('div', 'conv-empty', S.search ? 'No chats match your search.' : 'Your chats will appear here.'));
+    const shown = S.projId ? S.convs.filter((c) => c.project_id === S.projId) : S.convs;
+    if (!shown.length) {
+      list.append(el('div', 'conv-empty', S.search ? 'No chats match your search.' : S.projId ? 'No chats in this project yet.' : 'Your chats will appear here.'));
       return;
     }
     let last = '';
-    for (const c of S.convs) {
+    for (const c of shown) {
       const g = groupOf(c);
       if (g !== last) { list.append(el('div', 'conv-group', g)); last = g; }
       const row = el('div', 'conv' + (c.id === S.convId ? ' active' : ''));
@@ -369,15 +374,52 @@
     };
     item('edit', 'Rename', () => startRename(c));
     item('pin', c.pinned ? 'Unpin' : 'Pin', () => patchConv(c, { pinned: !c.pinned }));
+    // Deferred so the document click handler does not close the new menu on the same click.
+    item('folder', 'Move to project', () => setTimeout(() => openMoveMenu(c, anchor), 0));
     item('share', 'Share', () => openShare(c));
     item('download', 'Export as Markdown', () => exportConv(c));
     item('trash', 'Delete', () => deleteConv(c), 'danger');
+    showCtx(anchor);
+  }
+
+  function showCtx(anchor) {
+    const m = E.ctx;
     m.hidden = false;
     const r = anchor.getBoundingClientRect();
     const w = m.offsetWidth, h = m.offsetHeight;
     m.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px';
     m.style.top = (r.bottom + h + 8 > innerHeight ? Math.max(8, r.top - h - 4) : r.bottom + 4) + 'px';
-    m.querySelector('button').focus();
+    const f = m.querySelector('button[aria-checked=true]') || m.querySelector('button');
+    if (f) f.focus();
+  }
+
+  // Second step of the chat menu: pick a project (or none) for the chat.
+  function openMoveMenu(c, anchor) {
+    closeMenus();
+    S.menuConv = c.id;
+    anchor.setAttribute('aria-expanded', 'true');
+    const m = E.ctx;
+    m.textContent = '';
+    const cur = c.project_id || null;
+    const opt = (ic, label, id) => {
+      const b = el('button', 'ctx-opt');
+      b.type = 'button';
+      b.setAttribute('role', 'menuitemradio');
+      b.setAttribute('aria-checked', String(cur === id));
+      b.append(icon(ic, 'sm'), el('span', '', label));
+      if (cur === id) b.append(icon('check', 'sm ctx-check'));
+      b.addEventListener('click', () => { closeMenus(); if (cur !== id) patchConv(c, { project_id: id }); });
+      m.append(b);
+    };
+    opt('chats', 'No project', null);
+    for (const p of S.projects) opt('folder', p.name, p.id);
+    const nb = el('button');
+    nb.type = 'button';
+    nb.setAttribute('role', 'menuitem');
+    nb.append(icon('plus', 'sm'), el('span', '', 'New project…'));
+    nb.addEventListener('click', () => { closeMenus(); openProjDlg(null, (p) => patchConv(c, { project_id: p.id })); });
+    m.append(nb);
+    showCtx(anchor);
   }
 
   function startRename(c) {
@@ -450,6 +492,113 @@
   $('newChat').addEventListener('click', () => newChat());
   $('newChatTop').addEventListener('click', () => newChat());
   $('brand').addEventListener('click', (e) => { e.preventDefault(); newChat(); });
+
+  // ---------- projects ----------
+  async function loadProjects() {
+    try {
+      S.projects = (await apiJson('/api/projects')).projects || [];
+    } catch (e) {
+      if (e.status !== 401) toast(e.message, true);
+      return;
+    }
+    if (S.projId && !S.projects.some((p) => p.id === S.projId)) S.projId = null;
+    renderProjects();
+    renderConvs();
+    if (!S.convId && !S.loading) renderMessages();
+  }
+
+  function sortProjects() { S.projects.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })); }
+
+  function renderProjects() {
+    const list = E.projList;
+    list.textContent = '';
+    const row = (ic, label, id, p) => {
+      const r = el('div', 'proj' + (S.projId === id ? ' active' : ''));
+      const b = el('button', 'proj-btn');
+      b.type = 'button';
+      b.setAttribute('aria-pressed', String(S.projId === id));
+      b.append(icon(ic, 'sm'), el('span', '', label));
+      b.addEventListener('click', () => selectProject(id));
+      r.append(b);
+      if (p) {
+        const acts = el('div', 'proj-acts');
+        acts.append(iconBtn('edit', 'Edit project ' + p.name, () => openProjDlg(p)), iconBtn('trash', 'Delete project ' + p.name, () => deleteProject(p)));
+        r.append(acts);
+      }
+      list.append(r);
+    };
+    row('chats', 'All chats', null, null);
+    for (const p of S.projects) row('folder', p.name, p.id, p);
+  }
+
+  function selectProject(id) {
+    S.projId = id;
+    renderProjects();
+    const cur = S.convs.find((x) => x.id === S.convId);
+    if (id && S.convId && (!cur || cur.project_id !== id)) newChat();
+    else { renderConvs(); if (!S.convId) renderMessages(); closeSidebar(); }
+  }
+
+  async function deleteProject(p) {
+    if (!confirm(`Delete the project "${p.name}"? Its chats are kept and moved out of the project.`)) return;
+    try {
+      await apiJson('/api/projects/' + encodeURIComponent(p.id), { method: 'DELETE' });
+      S.projects = S.projects.filter((x) => x.id !== p.id);
+      for (const c of S.convs) if (c.project_id === p.id) c.project_id = null;
+      if (S.projId === p.id) S.projId = null;
+      renderProjects();
+      renderConvs();
+      if (!S.convId) renderMessages();
+      toast('Project deleted');
+      loadConvs();
+    } catch (e) { toast(e.message, true); }
+  }
+
+  const pj = { dlg: $('projDlg'), title: $('pjTitle'), name: $('pjName'), ins: $('pjIns'), err: $('pjErr'), save: $('pjSave'), proj: null, done: null };
+  function openProjDlg(p, done) {
+    closeMenus();
+    pj.proj = p || null;
+    pj.done = done || null;
+    pj.title.textContent = p ? 'Edit project' : 'New project';
+    pj.save.textContent = p ? 'Save' : 'Create project';
+    pj.name.value = p ? p.name : '';
+    pj.ins.value = p ? p.instructions || '' : '';
+    pj.err.hidden = true;
+    pj.save.disabled = false;
+    pj.dlg.showModal();
+    pj.name.focus();
+  }
+  function pjFail(msg) { pj.err.textContent = msg; pj.err.hidden = false; }
+  async function saveProject() {
+    const name = pj.name.value.replace(/\s+/g, ' ').trim();
+    const instructions = pj.ins.value.trim();
+    if (!name || name.length > 80) { pjFail('Enter a project name of 1 to 80 characters.'); pj.name.focus(); return; }
+    if (instructions.length > 4000) { pjFail('Instructions can be up to 4000 characters.'); return; }
+    pj.err.hidden = true;
+    pj.save.disabled = true;
+    const p = pj.proj;
+    try {
+      const data = p
+        ? await apiJson('/api/projects/' + encodeURIComponent(p.id), { method: 'PATCH', body: { name, instructions } })
+        : await apiJson('/api/projects', { method: 'POST', body: { name, instructions } });
+      const saved = data.project;
+      if (p) S.projects = S.projects.map((x) => (x.id === saved.id ? saved : x)); else S.projects.push(saved);
+      sortProjects();
+      const done = pj.done;
+      pj.dlg.close();
+      renderProjects();
+      if (!S.convId) renderMessages();
+      toast(p ? 'Project saved' : 'Project created');
+      if (done) done(saved); else if (!p) selectProject(saved.id);
+    } catch (e) { pjFail(e.message); pj.save.disabled = false; }
+  }
+  $('projNew').addEventListener('click', () => openProjDlg(null));
+  pj.save.addEventListener('click', saveProject);
+  pj.name.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); saveProject(); } });
+  $('pjClose').addEventListener('click', () => pj.dlg.close());
+  $('pjCancel').addEventListener('click', () => pj.dlg.close());
+  pj.dlg.addEventListener('click', (e) => { if (e.target === pj.dlg) pj.dlg.close(); });
+  pj.dlg.addEventListener('close', () => { pj.proj = null; pj.done = null; });
 
   // ---------- model picker ----------
   function renderModelMenu() {
@@ -800,6 +949,10 @@
     const empty = !S.messages.length && !S.loading;
     E.empty.hidden = !empty;
     if (empty) E.greet.textContent = greeting();
+    const inProj = empty && S.projId && S.projects.find((p) => p.id === S.projId);
+    E.emptyProj.hidden = !inProj;
+    E.emptyProj.textContent = '';
+    if (inProj) E.emptyProj.append(icon('folder', 'sm'), el('span', '', 'New chat in ' + inProj.name));
     for (const m of S.messages) box.append(buildMsg(m));
     refreshActions();
     E.jump.hidden = true;
@@ -1034,6 +1187,7 @@
       reason: S.model.reasoning === 'toggle' && !!S.reason,
     };
     if (S.convId) body.conversationId = S.convId;
+    else if (S.projId) body.projectId = S.projId;
     if (regenerate) body.regenerate = true;
     if (editId) body.editMessageId = editId;
 
@@ -1093,7 +1247,7 @@
             S.convId = ev.conversationId;
             syncShareBtn();
             history.pushState(null, '', '/c/' + ev.conversationId);
-            upsertConv({ id: ev.conversationId, title: 'New chat', model: ev.model, pinned: 0 }, true);
+            upsertConv({ id: ev.conversationId, title: 'New chat', model: ev.model, pinned: 0, project_id: body.projectId || null }, true);
           }
           if (userMsg && ev.userMessageId) userMsg.id = ev.userMessageId;
           asst.model = ev.model;
@@ -1222,6 +1376,7 @@
     try {
       const body = { prompt };
       if (S.convId) body.conversationId = S.convId;
+      else if (S.projId) body.projectId = S.projId;
       const data = await apiJson('/api/image', { method: 'POST', body });
       if (seq !== S.seq) { loadConvs(); return; }
       const out = (data.messages || []).map(normalize);
@@ -1231,7 +1386,7 @@
         history.pushState(null, '', '/c/' + data.conversationId);
       }
       const existing = S.convs.find((x) => x.id === data.conversationId);
-      upsertConv(existing ? { id: data.conversationId } : { id: data.conversationId, title: data.title || prompt.slice(0, 60), model: 'image', pinned: 0 }, true);
+      upsertConv(existing ? { id: data.conversationId } : { id: data.conversationId, title: data.title || prompt.slice(0, 60), model: 'image', pinned: 0, project_id: body.projectId || null }, true);
       renderMessages();
       scrollBottom();
       setTitle();
@@ -1567,7 +1722,7 @@
     if (e.key === 'Escape') {
       if (!E.lightbox.hidden) { closeLightbox(); return; }
       if (!E.modelMenu.hidden || !E.ctx.hidden) { closeMenus(); return; }
-      if (E.settings.open || $('shareDlg').open) return;
+      if (E.settings.open || $('shareDlg').open || $('projDlg').open || $('memDlg').open) return;
       if (!E.preview.hidden) { closePreview(); return; }
       if (E.app.classList.contains('sb-open')) { closeSidebar(); return; }
       if (S.abort) { stop(); return; }
