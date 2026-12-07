@@ -162,18 +162,23 @@ kbd.kbd{font:11px var(--mono);color:var(--fg3);margin-left:auto}
 .body{flex:1;min-height:0;display:flex}
 .thread{flex:1;min-width:0;overflow-y:auto;overflow-x:hidden;scroll-behavior:auto;overscroll-behavior:contain}
 .messages{max-width:calc(var(--measure) + 40px);margin:0 auto;padding:var(--s2) 20px 28px;font-size:var(--fs-msg);line-height:var(--lh)}
-.empty{min-height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px 20px 40px;text-align:center}
-.empty-logo{width:56px;height:56px;margin-bottom:12px}
-.greet{font-size:30px;font-weight:500;margin:0;letter-spacing:-.02em;color:var(--fg)}
-.empty-sub{color:var(--fg2);margin:8px 0 28px}
-.empty-proj{display:inline-flex;align-items:center;gap:6px;margin:10px 0 0;padding:4px 12px;border-radius:999px;background:var(--bg3);color:var(--fg2);font-size:13.5px;max-width:100%}
+.empty{min-height:100%;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;padding:var(--s5) 20px var(--s5);text-align:center}
+.greet-row{display:flex;align-items:center;justify-content:center;gap:var(--s3);max-width:100%}
+.empty-logo{width:36px;height:36px;flex:none}
+.greet{font-size:28px;font-weight:500;margin:0;letter-spacing:-.02em;color:var(--fg);min-width:0;overflow-wrap:anywhere}
+.empty-proj{display:inline-flex;align-items:center;gap:6px;margin:var(--s3) 0 0;padding:4px 12px;border-radius:var(--r-pill);background:var(--bg3);color:var(--fg2);font-size:13.5px;max-width:100%}
 .empty-proj span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.empty-proj+.empty-sub{margin-top:10px}
-.suggest{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;width:100%;max-width:640px}
-.sg{display:flex;flex-direction:column;gap:2px;text-align:left;padding:14px 16px;border-radius:var(--r);border:1px solid var(--line);background:var(--bg2);transition:all .15s}
-.sg:hover{background:var(--bg3);border-color:var(--line2)}
-.sg b{font-weight:600;font-size:14.5px}
-.sg span{font-size:13.5px;color:var(--fg3)}
+/* Home (empty chat): .body and the composer share the free height equally, so the composer
+   sits near the vertical centre and the greeting rests just above it. */
+.body,.composer-wrap{transition:flex-grow .24s var(--ease)}
+.main.is-home .body{flex:1 1 0}
+.main.is-home .composer-wrap{flex:1 1 0;display:flex;flex-direction:column}
+.main.is-home .disclaimer{margin-top:auto;padding-top:var(--s3)}
+.suggest{display:none;flex-wrap:wrap;justify-content:center;gap:var(--s2);margin-top:var(--s4)}
+.main.is-home .suggest{display:flex}
+.sg{display:inline-flex;align-items:center;gap:var(--s2);height:38px;padding:0 var(--s4);border-radius:var(--r-pill);border:1px solid var(--line2);background:transparent;color:var(--fg2);font-size:14px;font-weight:500;transition:background-color .15s,color .15s,border-color .15s}
+.sg:hover{background:var(--bg3);color:var(--fg)}
+.sg .ic{color:var(--fg3)}
 
 /* messages */
 .msg{margin:var(--s5) 0;display:flex;flex-direction:column}
@@ -378,9 +383,7 @@ kbd.key{font:12px var(--mono);padding:2px 7px;border-radius:6px;border:1px solid
   .messages{padding:4px 14px 24px}
   .composer-wrap{padding:0 10px calc(8px + env(safe-area-inset-bottom))}
   .preview{position:fixed;inset:0;z-index:70;width:auto;max-width:none;min-width:0;border:0;padding-top:env(safe-area-inset-top)}
-  .suggest{grid-template-columns:1fr}
-  .sg:nth-child(n+3){display:none}
-  .greet{font-size:25px}
+  .greet{font-size:24px}
   .jump{bottom:120px}
   .msg.user .bubble{max-width:90%}
   .disclaimer{display:none}

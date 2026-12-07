@@ -34,7 +34,7 @@
     app: $('app'), sidebar: $('sidebar'), backdrop: $('backdrop'), convList: $('convList'), search: $('search'),
     projList: $('projList'), emptyProj: $('emptyProj'),
     avatar: $('avatar'), userName: $('userName'), modelBtn: $('modelBtn'), modelName: $('modelName'), modelMenu: $('modelMenu'),
-    thread: $('thread'), empty: $('empty'), greet: $('greet'), messages: $('messages'), jump: $('jump'),
+    main: $('main'), thread: $('thread'), empty: $('empty'), greet: $('greet'), messages: $('messages'), jump: $('jump'),
     input: $('input'), sendBtn: $('sendBtn'), attachBtn: $('attachBtn'), fileInput: $('fileInput'), thinkBtn: $('thinkBtn'),
     imageBtn: $('imageBtn'), micBtn: $('micBtn'), pending: $('pending'), editBanner: $('editBanner'), dropZone: $('dropZone'),
     ctx: $('ctxMenu'), settings: $('settings'), preview: $('preview'), pvFrame: $('pvFrame'),
@@ -85,7 +85,10 @@
     return S.models.find((m) => m.key === k || m.key === bare) || null;
   }
   function modelLabel(k) { if (k === 'image') return 'Image'; const m = modelByKey(k); return m ? m.name : ''; }
-  function firstName() { const n = (S.user && (S.user.displayName || S.user.handle)) || ''; return n.split(/\s+/)[0] || ''; }
+  function firstName() {
+    const n = ((S.user && (S.user.displayName || S.user.handle)) || '').split(/\s+/)[0] || '';
+    return n ? n.charAt(0).toUpperCase() + n.slice(1) : '';
+  }
   async function copyText(text, btn) {
     let ok = false;
     try { await navigator.clipboard.writeText(text); ok = true; } catch {
@@ -963,6 +966,8 @@
     box.textContent = '';
     const empty = !S.messages.length && !S.loading;
     E.empty.hidden = !empty;
+    // Home mode: composer sits near the vertical centre with the suggestion pills under it.
+    E.main.classList.toggle('is-home', empty);
     if (empty) E.greet.textContent = greeting();
     const inProj = empty && S.projId && S.projects.find((p) => p.id === S.projId);
     E.emptyProj.hidden = !inProj;
@@ -1422,6 +1427,7 @@
   }
 
   // ---------- empty-state suggestions ----------
+  // A pill fills the composer so the user can edit the prompt; it never sends on its own.
   for (const b of document.querySelectorAll('.sg')) {
     b.addEventListener('click', () => {
       if (S.busy) return;
@@ -1429,7 +1435,9 @@
       E.input.value = b.dataset.prompt || '';
       autosize();
       updateSend();
-      send();
+      E.input.focus();
+      const end = E.input.value.length;
+      E.input.setSelectionRange(end, end);
     });
   }
 
