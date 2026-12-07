@@ -1,0 +1,33 @@
+/* Quanti admin page styles (standalone; does not depend on app.css). */
+:root {
+  color-scheme: light dark;
+  --bg: #0b0c10; --fg: #e7e9ee; --muted: #9aa0ad; --card: #15171d; --border: #262a33; --accent: #8b6cff;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+@media (prefers-color-scheme: light) {
+  :root { --bg: #f7f7f9; --fg: #15171d; --muted: #5b6170; --card: #fff; --border: #e2e4ea; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); }
+.ad-top { display: flex; align-items: center; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--border); }
+.ad-brand { display: flex; align-items: center; gap: 8px; color: inherit; text-decoration: none; font-weight: 600; }
+.ad-brand img { width: 24px; height: 24px; }
+.ad-tag { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); }
+.ad-top button { margin-left: auto; font: inherit; color: inherit; background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+.ad-top button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+main { max-width: 960px; margin: 0 auto; padding: 20px; }
+.ad-meta { color: var(--muted); font-size: 14px; margin: 0 0 16px; }
+.ad-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
+.ad-card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+.ad-label { font-size: 13px; color: var(--muted); }
+.ad-num { font-size: 28px; font-weight: 650; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.ad-sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
+.ad-days { margin-top: 28px; }
+.ad-days h2 { font-size: 15px; font-weight: 600; margin: 0 0 12px; }
+.ad-bars { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.ad-row { display: grid; grid-template-columns: 48px 1fr 64px; align-items: center; gap: 10px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.ad-date { color: var(--muted); }
+.ad-track { height: 14px; background: var(--card); border: 1px solid var(--border); border-radius: 4px; overflow: hidden; }
+.ad-bar { display: block; height: 100%; width: 0; background: var(--accent); }
+.ad-count { text-align: right; }
+[hidden] { display: none !important; }

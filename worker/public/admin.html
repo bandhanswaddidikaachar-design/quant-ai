@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Admin · Quanti</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/admin.css">
+<script src="/admin.js" defer></script>
+</head>
+<body>
+<header class="ad-top">
+  <a class="ad-brand" href="/"><img src="/icon.svg" alt="">Quanti</a>
+  <span class="ad-tag">Admin</span>
+  <button type="button" id="refresh">Refresh</button>
+</header>
+<main>
+  <p id="status" class="ad-meta" role="status">Loading…</p>
+  <section id="cards" class="ad-cards" aria-label="Totals" hidden></section>
+  <section id="days" class="ad-days" aria-labelledby="days-h" hidden>
+    <h2 id="days-h">Messages per day (UTC, last 14 days)</h2>
+    <ol id="bars" class="ad-bars"></ol>
+  </section>
+</main>
+</body>
+</html>
