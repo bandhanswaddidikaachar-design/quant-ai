@@ -76,14 +76,16 @@
   <aside id="sidebar" class="sidebar" aria-label="Chats">
     <div class="sb-head">
       <a class="brand" href="/" id="brand"><img src="/icon.svg" alt=""><span>Quanty</span></a>
+      <button id="sbToggle" class="icon-btn sb-toggle" type="button" aria-label="Toggle sidebar" title="Toggle sidebar (Ctrl+Shift+S)" aria-expanded="true" aria-controls="sidebar" aria-keyshortcuts="Control+Shift+S"><svg class="ic"><use href="#i-sidebar"/></svg></button>
       <button id="sbClose" class="icon-btn only-mobile" type="button" aria-label="Close sidebar"><svg class="ic"><use href="#i-x"/></svg></button>
     </div>
-    <button id="newChat" class="new-chat" type="button"><svg class="ic"><use href="#i-newchat"/></svg><span>New chat</span><kbd class="kbd">Ctrl Shift O</kbd></button>
+    <button id="newChat" class="new-chat" type="button" aria-label="New chat" title="New chat (Ctrl+Shift+O)" aria-keyshortcuts="Control+Shift+O"><svg class="ic"><use href="#i-newchat"/></svg><span>New chat</span><kbd class="kbd">Ctrl Shift O</kbd></button>
+    <button id="railSearch" class="icon-btn rail-search" type="button" aria-label="Search chats" title="Search chats (Ctrl+K)"><svg class="ic"><use href="#i-search"/></svg></button>
     <div class="search"><svg class="ic"><use href="#i-search"/></svg><input id="search" type="search" placeholder="Search chats" aria-label="Search chats" autocomplete="off"></div>
     <div class="proj-head"><span id="projLabel">Projects</span><button id="projNew" class="icon-btn sm" type="button" aria-label="New project" title="New project"><svg class="ic"><use href="#i-plus"/></svg></button></div>
     <div id="projList" class="proj-list" role="group" aria-labelledby="projLabel"></div>
     <nav id="convList" class="conv-list"></nav>
-    <button id="userBtn" class="user-btn" type="button" aria-label="Settings">
+    <button id="userBtn" class="user-btn" type="button" aria-label="Settings" title="Settings">
       <span id="avatar" class="avatar"></span>
       <span class="user-meta"><span id="userName" class="user-name"></span><span class="user-sub">Settings</span></span>
       <svg class="ic"><use href="#i-settings"/></svg>

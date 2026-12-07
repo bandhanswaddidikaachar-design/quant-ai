@@ -331,6 +331,7 @@
     renderConvs();
   }
 
+  // Pinned, Today, Yesterday, Previous 7 days, Previous 30 days, then one group per month ("March 2026").
   function groupOf(c) {
     if (c.pinned) return 'Pinned';
     const d0 = new Date(); d0.setHours(0, 0, 0, 0);
@@ -339,7 +340,8 @@
     if (t >= d0.getTime() - 86400000) return 'Yesterday';
     if (t >= d0.getTime() - 6 * 86400000) return 'Previous 7 days';
     if (t >= d0.getTime() - 29 * 86400000) return 'Previous 30 days';
-    return 'Older';
+    if (!t) return 'Older';
+    return new Date(t).toLocaleDateString('en', { month: 'long', year: 'numeric' });
   }
 
   function renderConvs() {
@@ -507,6 +509,30 @@
   $('sbOpen').addEventListener('click', openSidebar);
   $('sbClose').addEventListener('click', closeSidebar);
   E.backdrop.addEventListener('click', closeSidebar);
+
+  // Desktop: the sidebar collapses to an icon rail; the choice is kept in quanty.sidebar.
+  // Mobile (<=860px) keeps the off-canvas drawer above; .sb-collapsed has no effect there.
+  const desktopMQ = matchMedia('(min-width:861px)');
+  const sbToggle = $('sbToggle');
+  function setCollapsed(on, persist = true) {
+    E.app.classList.toggle('sb-collapsed', on);
+    sbToggle.setAttribute('aria-expanded', String(!on));
+    if (persist) lsSet('quanty.sidebar', on ? 'collapsed' : 'expanded');
+    const a = document.activeElement;
+    if (on && a && E.sidebar.contains(a) && !a.getClientRects().length) sbToggle.focus();
+  }
+  function toggleSidebar() {
+    if (desktopMQ.matches) setCollapsed(!E.app.classList.contains('sb-collapsed'));
+    else if (E.app.classList.contains('sb-open')) closeSidebar();
+    else openSidebar();
+  }
+  function focusSearch() {
+    if (desktopMQ.matches) { if (E.app.classList.contains('sb-collapsed')) setCollapsed(false); } else openSidebar();
+    E.search.focus();
+  }
+  sbToggle.addEventListener('click', toggleSidebar);
+  $('railSearch').addEventListener('click', focusSearch);
+  setCollapsed(lsGet('quanty.sidebar') === 'collapsed', false);
   $('newChat').addEventListener('click', () => newChat());
   $('newChatTop').addEventListener('click', () => newChat());
   $('brand').addEventListener('click', (e) => { e.preventDefault(); newChat(); });
@@ -1848,10 +1874,11 @@
   document.addEventListener('keydown', (e) => {
     const mod = e.ctrlKey || e.metaKey;
     if (mod && e.shiftKey && (e.key === 'O' || e.key === 'o')) { e.preventDefault(); if (S.user) newChat(); return; }
+    if (mod && e.shiftKey && (e.key === 'S' || e.key === 's')) { e.preventDefault(); if (S.user) toggleSidebar(); return; }
     if (mod && !e.shiftKey && (e.key === 'k' || e.key === 'K')) {
       e.preventDefault();
-      // The backdrop only belongs to the mobile drawer; on desktop the sidebar is always visible.
-      if (S.user) { if (matchMedia('(max-width:860px)').matches) openSidebar(); E.search.focus(); }
+      // Mobile opens the drawer; desktop expands a collapsed rail first, then focuses search.
+      if (S.user) focusSearch();
       return;
     }
     if (e.key === 'Escape') {

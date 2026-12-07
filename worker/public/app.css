@@ -98,7 +98,7 @@ kbd.kbd{font:11px var(--mono);color:var(--fg3);margin-left:auto}
 .search input{flex:1;min-width:0;background:none;border:0;outline:none;font-size:14px;color:var(--fg)}
 .search input::-webkit-search-cancel-button{filter:grayscale(1)}
 .conv-list{flex:1;overflow-y:auto;overflow-x:hidden;margin:4px -4px 0;padding:0 4px;scrollbar-width:thin}
-.conv-group{font-size:12px;font-weight:600;color:var(--fg3);padding:14px 10px 4px;text-transform:uppercase;letter-spacing:.04em}
+.conv-group{font-size:12px;font-weight:500;color:var(--fg3);padding:14px 10px 4px}
 .conv{position:relative;display:flex;align-items:center;border-radius:var(--r2)}
 .conv a{flex:1;min-width:0;display:flex;align-items:center;gap:6px;padding:8px 10px;color:var(--fg2);text-decoration:none;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .conv a span{overflow:hidden;text-overflow:ellipsis}
@@ -111,7 +111,7 @@ kbd.kbd{font:11px var(--mono);color:var(--fg3);margin-left:auto}
 .conv .more:hover{color:var(--fg);background:var(--bg4)}
 .conv input{flex:1;min-width:0;margin:3px;padding:5px 8px;border-radius:8px;border:1px solid var(--line2);background:var(--bg);outline:none;font-size:14px}
 .conv-empty{color:var(--fg3);font-size:13.5px;padding:16px 10px;text-align:center}
-.proj-head{display:flex;align-items:center;justify-content:space-between;padding:8px 6px 0 10px;font-size:12px;font-weight:600;color:var(--fg3);text-transform:uppercase;letter-spacing:.04em}
+.proj-head{display:flex;align-items:center;justify-content:space-between;padding:8px 6px 0 10px;font-size:12px;font-weight:500;color:var(--fg3)}
 .proj-head .icon-btn.sm{width:26px;height:26px}
 .proj-list{display:flex;flex-direction:column;max-height:30vh;overflow-y:auto;margin:0 -4px;padding:0 4px;scrollbar-width:thin}
 .proj{position:relative;display:flex;align-items:center;border-radius:var(--r2)}
@@ -135,6 +135,19 @@ kbd.kbd{font:11px var(--mono);color:var(--fg3);margin-left:auto}
 .avatar{width:32px;height:32px;border-radius:50%;flex:none;display:grid;place-items:center;background:var(--bg4);color:var(--fg);font-weight:600;font-size:14px;text-transform:uppercase}
 .avatar.lg{width:48px;height:48px;font-size:19px}
 .backdrop{position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:40}
+.rail-search{display:none}
+/* Desktop collapse: the sidebar shrinks to an icon rail (toggle, new chat, search, avatar). */
+@media (min-width:861px){
+  .sidebar{transition:width .2s var(--ease),padding .2s var(--ease);overflow:hidden}
+  .app.sb-collapsed .sidebar{width:var(--rail);padding:10px 8px 8px;align-items:center}
+  .app.sb-collapsed .sb-head{padding:4px 0 6px;justify-content:center}
+  .app.sb-collapsed .brand,.app.sb-collapsed .search,.app.sb-collapsed .proj-head,.app.sb-collapsed .proj-list,
+  .app.sb-collapsed .conv-list,.app.sb-collapsed .user-meta,.app.sb-collapsed .user-btn>.ic,
+  .app.sb-collapsed .new-chat span,.app.sb-collapsed .new-chat kbd{display:none}
+  .app.sb-collapsed .new-chat{width:40px;padding:0;justify-content:center;border-color:transparent}
+  .app.sb-collapsed .rail-search{display:inline-grid;width:40px;height:40px}
+  .app.sb-collapsed .user-btn{margin-top:auto;padding:4px}
+}
 
 .main{flex:1;min-width:0;display:flex;flex-direction:column;position:relative;min-height:0}
 .topbar{display:flex;align-items:center;gap:6px;height:56px;padding:0 12px;flex:none}
@@ -380,6 +393,7 @@ kbd.key{font:12px var(--mono);padding:2px 7px;border-radius:6px;border:1px solid
   .app.sb-open .sidebar{transform:none}
   .topbar{padding-top:env(safe-area-inset-top);height:calc(52px + env(safe-area-inset-top))}
   .new-chat kbd{display:none}
+  .sb-toggle{display:none}
   .messages{padding:4px 14px 24px}
   .composer-wrap{padding:0 10px calc(8px + env(safe-area-inset-bottom))}
   .preview{position:fixed;inset:0;z-index:70;width:auto;max-width:none;min-width:0;border:0;padding-top:env(safe-area-inset-top)}
