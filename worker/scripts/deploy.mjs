@@ -8,6 +8,7 @@ import { readFileSync, writeFileSync, mkdirSync, readdirSync, existsSync } from 
 import { deflateSync } from 'node:zlib';
 import { dirname, join, extname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { preflight, PreflightError } from './deploy-preflight.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const ACCOUNT = '9af698848a5edd00e756c3a2c908ec8d';
@@ -145,7 +146,8 @@ if (!token) { console.error('No Cloudflare API token found.'); process.exit(1); 
 
 // Admin allowlist for /admin and /api/admin (comma-separated emails). Kept out of the repo:
 // read from $ADMIN_EMAILS or the local secrets file. keep_bindings would silently keep a previously
-// deployed list, so an empty list aborts unless --no-admins is passed; that flag deletes the secret.
+// deployed list, so an empty list aborts unless --no-admins is passed; that flag deletes the secret
+// in the preflight, before the upload.
 const adminFile = process.env.ADMIN_EMAILS_FILE || 'C:\\antigravity\\quant-os\\.secrets\\quanti-admin-emails.txt';
 const adminEmails = (process.env.ADMIN_EMAILS || (existsSync(adminFile) ? readFileSync(adminFile, 'utf8') : '')).trim();
 const noAdmins = process.argv.includes('--no-admins');
@@ -184,16 +186,18 @@ async function cf(method, url, body, headers = {}) {
 }
 const errs = (j) => (j?.errors || []).map((e) => `${e.code}: ${e.message}`).join('; ');
 
+// Required secrets and the --no-admins delete are checked before anything is uploaded.
+try {
+  for (const line of await preflight({ cf, api: API, noAdmins, metadata })) console.log('preflight: ' + line);
+} catch (e) {
+  if (!(e instanceof PreflightError)) throw e;
+  console.error('preflight failed: ' + e.message);
+  process.exit(1);
+}
+
 const up = await cf('PUT', API, form);
 if (!up.ok) { console.error(`upload failed (${up.status}) ${errs(up.j)}`); process.exit(1); }
 console.log(`uploaded: status ${up.status}, id ${up.j.result?.id}, etag ${up.j.result?.etag}`);
-
-if (noAdmins) {
-  // keep_bindings kept any earlier ADMIN_EMAILS; delete it so revocation takes effect.
-  const del = await cf('DELETE', `${API}/secrets/ADMIN_EMAILS`);
-  if (del.ok || del.status === 404) console.log('ADMIN_EMAILS removed: /admin is unavailable to everyone.');
-  else { console.error(`ADMIN_EMAILS delete failed (${del.status}) ${errs(del.j)}. Old admins may still have access.`); process.exit(1); }
-}
 
 const sd = await cf('POST', `${API}/subdomain`, JSON.stringify({ enabled: true, previews_enabled: false }), { 'content-type': 'application/json' });
 console.log(sd.ok ? 'workers.dev route enabled: https://quanti.quantrinity.workers.dev' : `subdomain enable failed (${sd.status}) ${errs(sd.j)}`);
