@@ -794,6 +794,7 @@
       if (m.reasoning === 'toggle') name.append(el('span', 'badge acc', 'Think toggle'));
       else if (m.reasoning === 'always') name.append(el('span', 'badge acc', 'Reasoning'));
       if (m.premium) name.append(el('span', 'badge', 'Limited'));
+      if (S.settings && S.settings.defaultModel === m.key) name.append(el('span', 'badge', 'Default'));
       main.append(name, el('div', 'mm-desc', m.desc || ''), el('div', 'mm-engine', m.engine || ''));
       b.append(main, icon('check', 'mm-check'));
       b.addEventListener('click', () => {
@@ -818,13 +819,33 @@
       if (sel) sel.focus();
     }
   });
+  // W14: ArrowDown/ArrowUp on the button open the list; inside it, arrows, Home and End move between models.
+  E.modelBtn.addEventListener('keydown', (e) => {
+    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && E.modelMenu.hidden) { e.preventDefault(); E.modelBtn.click(); }
+  });
+  E.modelMenu.addEventListener('keydown', (e) => {
+    const items = [...E.modelMenu.querySelectorAll('button')];
+    const i = items.indexOf(document.activeElement);
+    let j = -1;
+    if (e.key === 'ArrowDown') j = i < 0 ? 0 : (i + 1) % items.length;
+    else if (e.key === 'ArrowUp') j = i <= 0 ? items.length - 1 : i - 1;
+    else if (e.key === 'Home') j = 0;
+    else if (e.key === 'End') j = items.length - 1;
+    else if (e.key === 'Tab') { closeMenus(); return; }
+    if (j < 0 || !items.length) return;
+    e.preventDefault();
+    items[j].focus();
+  });
 
   function closeMenus() {
+    // Escape or Tab from inside the model list returns focus to its button.
+    const inModel = E.modelMenu.contains(document.activeElement);
     E.modelMenu.hidden = true;
     E.modelBtn.setAttribute('aria-expanded', 'false');
     E.ctx.hidden = true;
     S.menuConv = null;
     for (const b of E.convList.querySelectorAll('.more[aria-expanded=true]')) b.setAttribute('aria-expanded', 'false');
+    if (inModel) E.modelBtn.focus();
   }
   document.addEventListener('click', (e) => {
     if (!E.modelMenu.hidden && !E.modelMenu.contains(e.target) && !E.modelBtn.contains(e.target)) closeMenus();
