@@ -208,6 +208,9 @@
     renderModelMenu();
     updateComposer();
     S.projId = null;
+    S.projects = [];
+    S.mem = null;
+    renderProjects();
     loadConvs();
     loadProjects();
     route();
@@ -1109,10 +1112,12 @@
       if (m.streaming || m.imgLoading) continue;
       if (m.role === 'user') {
         if (m.content) a.append(iconBtn('copy', 'Copy', (e) => copyText(m.content, e.currentTarget)));
+        if (m.content) a.append(iconBtn('bookmark', 'Save to memory', () => openMemDlg(m.content)));
         if (m.id && !S.busy && m.model !== 'image') a.append(iconBtn('edit', 'Edit', () => startEdit(m)));
         if (m === last && m.id && !S.busy && S.convId && m.model !== 'image') a.append(iconBtn('refresh', 'Get a response', () => send({ regenerate: true })));
       } else {
         if (m.content) a.append(iconBtn('copy', 'Copy', (e) => copyText(m.content, e.currentTarget)));
+        if (m.content && m.model !== 'image') a.append(iconBtn('bookmark', 'Save to memory', () => openMemDlg(m.content)));
         if (m.content && m.model !== 'image') {
           const sp = iconBtn(S.audioMsg === m ? 'stop' : 'volume', S.audioMsg === m ? 'Stop reading' : 'Read aloud', () => speak(m));
           if (S.audioMsg === m) sp.classList.add('on');
@@ -1766,6 +1771,12 @@
     try {
       const d = await apiJson('/api/conversations', { method: 'DELETE', body: { confirm: 'DELETE' } });
       S.convs = [];
+      // The server also deletes all projects and memories.
+      S.projects = [];
+      S.projId = null;
+      if (S.mem) S.mem.items = [];
+      renderMemory();
+      renderProjects();
       renderConvs();
       E.settings.close();
       newChat();
