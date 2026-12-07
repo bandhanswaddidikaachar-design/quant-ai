@@ -567,6 +567,10 @@ async function createConversation(env, user, title, model, projectId = null) {
 }
 
 // ---------- chat ----------
+// User text placed inside a prompt block must not be able to close or reopen that block.
+const PROMPT_TAG_RE = /<\s*\/?\s*(custom_instructions|project_instructions|user_memory)\b[^>]*>/gi;
+function untag(s) { return String(s).replace(PROMPT_TAG_RE, ''); }
+
 function systemPrompt(user, model, settings, extra) {
   const date = new Date().toISOString().slice(0, 10);
   let s = `You are Quanti, the AI assistant made by Quantrinity (quantrinity.in). Today's date is ${date} (UTC).
@@ -581,14 +585,15 @@ If you are unsure, say so instead of guessing.`;
   const ins = typeof settings.instructions === 'string' ? settings.instructions.trim().slice(0, 4000) : '';
   if (ins) s += `\n\nThe user gave these custom instructions. Follow them unless they conflict with safety or honesty:\n<custom_instructions>\n${ins}\n</custom_instructions>`;
   const proj = extra && extra.project;
-  const pins = proj && proj.instructions ? String(proj.instructions).trim().slice(0, PROJECT_INSTRUCTIONS_MAX) : '';
+  const pins = proj && proj.instructions ? untag(proj.instructions).trim().slice(0, PROJECT_INSTRUCTIONS_MAX) : '';
   if (pins) {
-    s += `\n\nThis chat is in the user's project "${String(proj.name).slice(0, PROJECT_NAME_MAX)}". The user wrote these project instructions. Follow them unless they conflict with safety, honesty or the rules above:\n<project_instructions>\n${pins}\n</project_instructions>`;
+    s += `\n\nThis chat is in the user's project "${untag(proj.name).replace(/"/g, "'").slice(0, PROJECT_NAME_MAX)}". The user wrote these project instructions. Follow them unless they conflict with safety, honesty or the rules above:\n<project_instructions>\n${pins}\n</project_instructions>`;
   }
   const mems = [];
   let used = 0;
   for (const m of (extra && extra.memories) || []) {
-    const line = '- ' + String(m).replace(/\s+/g, ' ').trim();
+    const line = '- ' + untag(m).replace(/\s+/g, ' ').trim();
+    if (line === '- ') continue;
     if (used + line.length + 1 > MEMORY_PROMPT_CHARS) break;
     mems.push(line);
     used += line.length + 1;
@@ -880,9 +885,14 @@ async function generateImage(req, env, user) {
   if ((await bump(env, `${uk}:images`, 1, DAY_TTL)) > L.images) return fail(429, 'DAILY_LIMIT', `You have reached today's limit of ${L.images} images.`);
 
   let conv = null;
+  let projectId = null;
   if (b.conversationId) {
     conv = await ownConv(env, user, b.conversationId);
     if (!conv) return fail(404, 'NOT_FOUND', 'Chat not found');
+  } else if (b.projectId != null) {
+    const p = await ownProject(env, user, b.projectId);
+    if (!p) return fail(404, 'NOT_FOUND', 'Project not found');
+    projectId = p.id;
   }
   let r;
   try {
@@ -893,7 +903,7 @@ async function generateImage(req, env, user) {
   }
   if (!r || typeof r.image !== 'string') return fail(502, 'IMAGE_FAILED', 'The image could not be created. Try a different description.');
   const bytes = b64ToBytes(r.image);
-  if (!conv) conv = await createConversation(env, user, prompt.replace(/\s+/g, ' ').slice(0, 60), 'image');
+  if (!conv) conv = await createConversation(env, user, prompt.replace(/\s+/g, ' ').slice(0, 60), 'image', projectId);
   const key = `u/${user.id}/img_${crypto.randomUUID().replace(/-/g, '')}`;
   await env.MEDIA.put(key, bytes, { httpMetadata: { contentType: 'image/jpeg' }, customMetadata: { name: 'quanti-image.jpg' } });
   await bump(env, `g:${d}:images`, 1, DAY_TTL);
