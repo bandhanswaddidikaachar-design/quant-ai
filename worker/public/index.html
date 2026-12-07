@@ -218,6 +218,14 @@
           <input id="stClearConfirm" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="10"></label>
         <button id="stClear" class="btn danger" type="button" disabled><svg class="ic sm"><use href="#i-trash"/></svg>Delete all</button>
       </div>
+      <div class="st-row st-danger">
+        <div><div class="st-label">Delete account</div><div class="st-about">Permanently deletes your Quanti account: every chat and message, uploaded files and generated images, share links, API keys, settings and usage history, and signs you out everywhere. Your QuantMail account is not affected. This cannot be undone.</div></div>
+      </div>
+      <div class="st-row">
+        <label class="field st-confirm"><span>Type <b id="stAcctEmail"></b> to confirm</span>
+          <input id="stAcctConfirm" type="email" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="254"></label>
+        <button id="stAcctDelete" class="btn danger" type="button" disabled><svg class="ic sm"><use href="#i-trash"/></svg>Delete account</button>
+      </div>
     </section>
     <section class="st-sec st-foot">
       <div class="st-about">Quanti runs open-weight models (DeepSeek, Llama, GLM, Qwen, gpt-oss, Gemma, FLUX, Whisper) on Cloudflare. Your chats are private to your account.</div>
