@@ -152,7 +152,7 @@
     const root = document.documentElement;
     if (t === 'light' || t === 'dark') root.setAttribute('data-theme', t); else root.removeAttribute('data-theme');
     const dark = t === 'dark' || (t !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
-    $('themeColor').setAttribute('content', dark ? '#0b0d12' : '#ffffff');
+    $('themeColor').setAttribute('content', dark ? '#212121' : '#ffffff');
   }
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme(lsGet('quanty.theme') || 'system'));
   applyTheme(lsGet('quanty.theme') || 'system');
