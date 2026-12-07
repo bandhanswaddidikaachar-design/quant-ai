@@ -310,6 +310,12 @@ async function putFeedback(req, env, user, mid) {
 }
 // Show another version of a message: hide the visible one and everything after it, then show the
 // chosen version and, below it, the most recently picked or created reply at each level.
+// Unhide a reply that a failed regenerate hid, unless another reply to the same turn is visible now
+// or the turn itself was hidden meanwhile (edit or version switch in another tab).
+const RESTORE_REPLY_SQL = `UPDATE messages SET hidden = 0 WHERE id = ?1
+  AND NOT EXISTS (SELECT 1 FROM messages s WHERE s.conversation_id = messages.conversation_id AND s.parent_id = messages.parent_id AND s.role = 'assistant' AND s.hidden = 0)
+  AND (messages.parent_id = '' OR EXISTS (SELECT 1 FROM messages p WHERE p.id = messages.parent_id AND p.hidden = 0))`;
+
 async function activateVersion(env, user, convId, mid) {
   const conv = await ownConv(env, user, convId);
   if (!conv) return fail(404, 'NOT_FOUND', 'Chat not found');
@@ -317,7 +323,7 @@ async function activateVersion(env, user, convId, mid) {
   const t = await env.DB.prepare('SELECT id, role, parent_id, hidden FROM messages WHERE id = ?1 AND conversation_id = ?2').bind(mid, convId).first();
   if (!t) return fail(404, 'NOT_FOUND', 'Message not found');
   if (t.hidden) {
-    const cur = await env.DB.prepare('SELECT created_at, rowid AS rn FROM messages WHERE conversation_id = ?1 AND parent_id = ?2 AND role = ?3 AND hidden = 0 LIMIT 1')
+    const cur = await env.DB.prepare('SELECT created_at, rowid AS rn FROM messages WHERE conversation_id = ?1 AND parent_id = ?2 AND role = ?3 AND hidden = 0 ORDER BY created_at, rowid LIMIT 1')
       .bind(convId, t.parent_id, t.role).first();
     if (!cur) return fail(409, 'NOT_A_VERSION', 'That version is not available. Reload the chat.');
     await env.DB.batch([
@@ -844,6 +850,8 @@ async function chat(req, env, ctx, user) {
   const regenerate = body.regenerate === true;
   const editId = typeof body.editMessageId === 'string' ? body.editMessageId.slice(0, 40) : null;
   const attIn = Array.isArray(body.attachments) ? body.attachments : [];
+  // Edit hides the tail and then inserts the edited user turn; regenerate skips that insert. Together they would truncate the chat.
+  if (regenerate && editId) return fail(400, 'BAD_REQUEST', 'Cannot edit and regenerate in one request.');
   if (!regenerate && !content.trim() && !attIn.length) return fail(400, 'EMPTY', 'Message is empty.');
 
   const d = today();
@@ -906,7 +914,7 @@ async function chat(req, env, ctx, user) {
   const { results: desc } = await env.DB.prepare('SELECT id, role, content, attachments, created_at FROM messages WHERE conversation_id = ?1 AND hidden = 0 ORDER BY created_at DESC, rowid DESC LIMIT 80').bind(conv.id).all();
   const rows = desc.reverse();
   if (!rows.length || rows[rows.length - 1].role !== 'user') {
-    if (hiddenAsst) await env.DB.prepare('UPDATE messages SET hidden = 0 WHERE id = ?1').bind(hiddenAsst).run();
+    if (hiddenAsst) await env.DB.prepare(RESTORE_REPLY_SQL).bind(hiddenAsst).run();
     return fail(400, 'NOTHING_TO_ANSWER', 'There is no message to answer.');
   }
   userCreated = Math.max(userCreated, rows[rows.length - 1].created_at);
@@ -1039,11 +1047,18 @@ async function chat(req, env, ctx, user) {
     try {
       if (finalText || reasoning) {
         assistantId = rid('m_').slice(0, 26);
-        await env.DB.prepare("INSERT INTO messages (id, conversation_id, role, content, reasoning, model, created_at, parent_id) VALUES (?1, ?2, 'assistant', ?3, ?4, ?5, ?6, ?7)")
-          .bind(assistantId, conv.id, finalText, reasoning ? reasoning.slice(0, 100000) : null, model.key, t1, answerTo).run();
+        // One visible reply per user turn: a concurrent regenerate (second tab) may have saved a sibling meanwhile.
+        // The new reply starts hidden if its user turn was hidden meanwhile (concurrent edit or version switch).
+        await env.DB.batch([
+          env.DB.prepare(`INSERT INTO messages (id, conversation_id, role, content, reasoning, model, created_at, parent_id, hidden)
+              SELECT ?1, ?2, 'assistant', ?3, ?4, ?5, ?6, ?7, EXISTS (SELECT 1 FROM messages p WHERE p.id = ?7 AND p.hidden = 1)`)
+            .bind(assistantId, conv.id, finalText, reasoning ? reasoning.slice(0, 100000) : null, model.key, t1, answerTo),
+          env.DB.prepare("UPDATE messages SET hidden = 1 WHERE conversation_id = ?1 AND parent_id = ?2 AND role = 'assistant' AND hidden = 0 AND id <> ?3")
+            .bind(conv.id, answerTo, assistantId),
+        ]);
       } else if (hiddenAsst) {
         // Nothing new was saved: show the previous reply again.
-        await env.DB.prepare('UPDATE messages SET hidden = 0 WHERE id = ?1').bind(hiddenAsst).run();
+        await env.DB.prepare(RESTORE_REPLY_SQL).bind(hiddenAsst).run();
       }
       await env.DB.prepare('UPDATE conversations SET updated_at = ?1, model = ?2 WHERE id = ?3').bind(t1, model.key, conv.id).run();
       const neurons = usage && typeof usage.neurons === 'number' ? Math.ceil(usage.neurons) : Math.ceil((contentOut.length + reasoning.length) / 8) + 1;

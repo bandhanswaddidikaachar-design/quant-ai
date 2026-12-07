@@ -275,3 +275,84 @@ test('feedback: daily limit and removal with the chat', async () => {
   assert.equal((await call(env, 'DELETE', '/api/conversations/c1', { as: 'uA' })).status, 200);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM messages WHERE feedback IS NOT NULL').get().n, 0);
 });
+
+// ---------- review (qa-r2) ----------
+// Hold the first model call until release(), so a second request can run while the first is generating.
+function gateFirstCall(env, outcome) {
+  const base = env.AI.run.bind(env.AI);
+  let release, started;
+  const gate = new Promise((r) => { release = r; });
+  const hit = new Promise((r) => { started = r; });
+  let first = true;
+  env.AI.run = async (...a) => {
+    if (!first) return base(...a);
+    first = false;
+    started();
+    await gate;
+    if (outcome === 'fail') throw new Error('model down');
+    return { response: 'Slow reply' };
+  };
+  return { release, hit };
+}
+
+test('feedback on another user\'s message is 404 and changes nothing', async () => {
+  const { env, db, conv } = setup();
+  conv('c1', 'uA');
+  await chat(env, { content: 'zebra' });
+  const [, a] = await visible(env);
+  assert.equal((await rate(env, a.id, { value: -1, reason: 'x' }, 'uB')).status, 404);
+  assert.equal(db.prepare('SELECT feedback FROM messages WHERE id = ?').get(a.id).feedback, null);
+});
+
+test('editMessageId together with regenerate is rejected and hides nothing', async () => {
+  const { env, conv } = setup();
+  conv('c1', 'uA');
+  await chat(env, { content: 'zebra' });
+  const [u] = await visible(env);
+  assert.equal((await chat(env, { regenerate: true, editMessageId: u.id, content: 'x' })).status, 400);
+  assert.deepEqual(brief(await visible(env)), [['user', 'zebra', null], ['assistant', 'Reply 1', null]]);
+});
+
+test('share page shows only the visible version', async () => {
+  const { env, conv } = setup();
+  conv('c1', 'uA');
+  await chat(env, { content: 'zebra' });
+  await chat(env, { regenerate: true });
+  const s = await call(env, 'POST', '/api/conversations/c1/share', { as: 'uA', body: {} });
+  assert.equal(s.status, 201);
+  const page = await call(env, 'GET', new URL(s.data.url).pathname);
+  assert.equal(page.status, 200);
+  assert.match(page.text, /Reply 2/);
+  assert.doesNotMatch(page.text, /Reply 1/);
+});
+
+test('concurrent regenerates leave one visible reply', async () => {
+  const { env, conv } = setup();
+  conv('c1', 'uA');
+  await chat(env, { content: 'zebra' });
+  const g = gateFirstCall(env, 'ok');
+  const slow = chat(env, { regenerate: true });
+  await g.hit;
+  assert.equal((await chat(env, { regenerate: true })).status, 200);
+  g.release();
+  await slow;
+  const ms = await visible(env);
+  assert.equal(ms.filter((m) => m.role === 'assistant').length, 1);
+  assert.deepEqual(brief(ms).map((x) => x.slice(0, 2)), [['user', 'zebra'], ['assistant', 'Slow reply']]);
+});
+
+test('a failed regenerate does not restore its reply over a newer one', async () => {
+  const { env, conv } = setup();
+  conv('c1', 'uA');
+  await chat(env, { content: 'zebra' });
+  const g = gateFirstCall(env, 'fail');
+  const slow = chat(env, { regenerate: true });
+  await g.hit;
+  assert.equal((await chat(env, { regenerate: true })).status, 200);
+  env.AI.fail = true; // the fallback model must fail too
+  g.release();
+  assert.match((await slow).text, /"t":"err"/);
+  const ms = await visible(env);
+  assert.equal(ms.filter((m) => m.role === 'assistant').length, 1);
+  assert.doesNotMatch(JSON.stringify(brief(ms)), /Reply 1/);
+});
