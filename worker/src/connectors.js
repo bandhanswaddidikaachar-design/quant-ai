@@ -100,11 +100,17 @@ export async function saveConnectorToken(env, userId, connector, secret) {
   const s = secret.trim();
   const e = await encryptSecret(env, userId, connector, s);
   const t = Date.now();
-  await env.DB.prepare(
-    `INSERT INTO connector_tokens (user_id, connector, ciphertext, iv, key_version, hint, scope, status, created_at, updated_at)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'active', ?8, ?8)
-     ON CONFLICT(user_id, connector) DO UPDATE SET ciphertext = ?3, iv = ?4, key_version = ?5, hint = ?6, scope = ?7, status = 'active', updated_at = ?8`,
-  ).bind(userId, connector, e.ciphertext, e.iv, e.keyVersion, hintOf(s), info.scope, t).run();
+  // Replacing the key also cancels pending actions, as disconnect does, so a send prepared under the
+  // old key (or another QuantMail account) is never run with the new one.
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO connector_tokens (user_id, connector, ciphertext, iv, key_version, hint, scope, status, created_at, updated_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'active', ?8, ?8)
+       ON CONFLICT(user_id, connector) DO UPDATE SET ciphertext = ?3, iv = ?4, key_version = ?5, hint = ?6, scope = ?7, status = 'active', updated_at = ?8`,
+    ).bind(userId, connector, e.ciphertext, e.iv, e.keyVersion, hintOf(s), info.scope, t),
+    env.DB.prepare("UPDATE tool_actions SET status = 'cancelled', decided_at = ?3 WHERE user_id = ?1 AND connector = ?2 AND status = 'pending'")
+      .bind(userId, connector, t),
+  ]);
   return { connector, hint: hintOf(s), scope: info.scope, status: 'active' };
 }
 

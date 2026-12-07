@@ -12,8 +12,13 @@ const ACTION_TTL_MS = 15 * 60 * 1000;
 const FETCH_TIMEOUT_MS = 10_000;
 const MAX_RECIPIENTS = 20;
 const FOLDERS = ['INBOX', 'SENT', 'DRAFTS', 'SNOOZED', 'ARCHIVE', 'TRASH', 'SPAM', 'SCHEDULED'];
-const EMAIL_RE = /^[^\s@<>()[\]",;:\\]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}[A-Za-z0-9])?)+$/;
-const THREAD_RE = /^[A-Za-z0-9_.:@=+-]{1,200}$/;
+// Local part is ASCII atext only: non-ASCII, bidi and zero-width characters could make the confirmation
+// card show a different recipient than the one QuantMail sends to.
+const EMAIL_RE = /^[A-Za-z0-9!#$%&'*+/=?^_`{|}~.-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}[A-Za-z0-9])?)+$/;
+// Dot-only ids are refused: encodeURIComponent keeps dots, so '..' would normalize the request path.
+const THREAD_RE = /^(?!\.+$)[A-Za-z0-9_.:@=+-]{1,200}$/;
+// Control, format (bidi, zero-width) and line/paragraph separators are refused in one-line fields.
+const INVISIBLE_RE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 export const ACTION_ID_RE = /^ta_[a-f0-9]{32}$/;
 
 export class ToolError extends ConnectorError {}
@@ -93,6 +98,7 @@ function listArg(v, name, required = false) {
 function mailArgs(a, withThread) {
   const subject = strArg(a.subject, 'subject', 300, true);
   if (/[\r\n]/.test(subject)) throw bad('subject must be one line');
+  if (INVISIBLE_RE.test(subject)) throw bad('subject has control or invisible characters');
   const o = {
     to: listArg(a.to, 'to', true),
     cc: listArg(a.cc, 'cc'),

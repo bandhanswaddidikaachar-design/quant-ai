@@ -281,6 +281,50 @@ test('disconnect cancels pending sends', async () => {
   assert.equal(mail.calls.length, 0);
 });
 
+test('recipients and subjects with invisible or non-ASCII characters are refused', () => {
+  const send = (to, subject = 's') => T.validateArgs('quantmail_send', { to: [to], subject, body: 'b' });
+  for (const to of ['ceo\u202E@evil.co', 'ce\u200Bo@x.co', 'b\u00F6b@x.co', 'a\u2066b@x.co', 'a\u0007@x.co']) {
+    assert.throws(() => send(to), /invalid address/, JSON.stringify(to));
+  }
+  assert.throws(() => send('a@b.co', 'Invoice \u202Efdp.exe'), /invisible/);
+  assert.throws(() => send('a@b.co', 'x\u2028Bcc: e@x.co'), /invisible/);
+  assert.throws(() => send('a@b.co', 'zero\u200Bwidth'), /invisible/);
+  assert.deepEqual(send("o'brien+tag@mail.example.co", 'Hello, re: Q4').to, ["o'brien+tag@mail.example.co"]);
+  assert.equal(send('a@b.co', 'Café résumé').subject, 'Café résumé');
+});
+
+test('dot-only thread ids are refused', () => {
+  for (const threadId of ['.', '..', '...']) {
+    assert.throws(() => T.validateArgs('quantmail_read_thread', { threadId }), /not valid/);
+    assert.throws(() => T.validateArgs('quantmail_create_draft', { to: ['a@b.co'], subject: 's', body: 'b', threadId }), /not valid/);
+  }
+  assert.equal(T.validateArgs('quantmail_read_thread', { threadId: 'th_1.2' }).threadId, 'th_1.2');
+});
+
+test('replacing the key cancels pending sends', async () => {
+  fakeMail(async () => [201, {}]);
+  const { env, db } = await setup({ script: [toolCall('quantmail_send', { to: ['a@x.co'], subject: 'S', body: 'b' })] });
+  const id = (await chat(env, 'send')).events.find((e) => e.t === 'action').action.id;
+  await C.saveConnectorToken(env, 'uA', 'quantmail', 'qm_live_' + 'Y'.repeat(32));
+  assert.equal(db.prepare('SELECT status FROM tool_actions WHERE id = ?').get(id).status, 'cancelled');
+  assert.equal((await call(env, 'POST', `/api/actions/${id}/confirm`)).status, 409);
+  assert.equal(mail.calls.length, 0);
+});
+
+test('deleting the chat cancels its pending sends and leaves other chats alone', async () => {
+  fakeMail(async () => [201, {}]);
+  const { env, db } = await setup({ script: [toolCall('quantmail_send', { to: ['a@x.co'], subject: 'S', body: 'b' })] });
+  const id = (await chat(env, 'send')).events.find((e) => e.t === 'action').action.id;
+  const t = Date.now();
+  db.prepare("INSERT INTO conversations (id, user_id, title, model, pinned, project_id, created_at, updated_at) VALUES ('c_other', 'uA', 'Other', 'pro', 0, NULL, ?, ?)").run(t, t);
+  db.prepare("INSERT INTO tool_actions (id, user_id, conversation_id, connector, tool, args, status, created_at, expires_at) SELECT 'ta_' || lower(hex(randomblob(16))), user_id, 'c_other', connector, tool, args, 'pending', created_at, expires_at FROM tool_actions WHERE id = ?").run(id);
+  assert.equal((await call(env, 'DELETE', '/api/conversations/c_uA')).status, 200);
+  assert.equal(db.prepare('SELECT status FROM tool_actions WHERE id = ?').get(id).status, 'cancelled');
+  assert.equal(db.prepare("SELECT status FROM tool_actions WHERE conversation_id = 'c_other'").get().status, 'pending');
+  assert.equal((await call(env, 'POST', `/api/actions/${id}/confirm`)).status, 409);
+  assert.equal(mail.calls.length, 0);
+});
+
 test('QuantMail 401 marks the key invalid and the client never sees a 401', async () => {
   fakeMail(async () => [401, { error: { code: 'INVALID_API_KEY', message: 'bad key' } }]);
   const { env, db } = await setup({ script: [toolCall('quantmail_search', { q: 'x' })] });

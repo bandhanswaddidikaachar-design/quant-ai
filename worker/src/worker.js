@@ -286,6 +286,9 @@ async function deleteConversation(env, ctx, user, id) {
   await env.DB.batch([
     env.DB.prepare('DELETE FROM messages WHERE conversation_id = ?1').bind(id),
     env.DB.prepare('DELETE FROM conversations WHERE id = ?1 AND user_id = ?2').bind(id, user.id),
+    // A send prepared in a deleted chat must not stay confirmable.
+    env.DB.prepare("UPDATE tool_actions SET status = 'cancelled', decided_at = ?3 WHERE conversation_id = ?1 AND user_id = ?2 AND status = 'pending'")
+      .bind(id, user.id, Date.now()),
   ]);
   if (keys.length) ctx.waitUntil(env.MEDIA.delete(keys.slice(0, 1000)).catch(() => {}));
   return json({ ok: true });
