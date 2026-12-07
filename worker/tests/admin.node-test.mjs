@@ -114,7 +114,7 @@ test('anonymous callers get 404, not 401 or 403, for any method', async () => {
   const env = setup(ADMIN);
   await assertApi404(await call(env, 'GET', '/api/admin/stats'));
   await assertApi404(await call(env, 'POST', '/api/admin/stats'), 'no CSRF header');
-  await assertApi404(await call(env, 'DELETE', '/api/admin/stats', { headers: { 'x-quanti': '1' } }));
+  await assertApi404(await call(env, 'DELETE', '/api/admin/stats', { headers: { 'x-quanty': '1' } }));
   await assertApi404(await call(env, 'GET', '/api/admin/stats', { headers: { cookie: '__Host-qs=' + 'z'.repeat(40) } }), 'unknown session');
   await assertPage404(await call(env, 'GET', '/admin'));
   assert.equal((await call(env, 'GET', '/api/me')).status, 401, 'other API routes still return 401');
@@ -161,7 +161,7 @@ test('admin match is trimmed and case-insensitive, and exact', async () => {
 test('admin: unknown admin path and non-GET methods are 404', async () => {
   const env = setup(ADMIN);
   await assertApi404(await call(env, 'GET', '/api/admin/users', { as: 'uA' }));
-  await assertApi404(await call(env, 'POST', '/api/admin/stats', { as: 'uA', headers: { 'x-quanti': '1' } }));
+  await assertApi404(await call(env, 'POST', '/api/admin/stats', { as: 'uA', headers: { 'x-quanty': '1' } }));
 });
 
 test('/admin page headers for an admin; /admin.html is never served', async () => {

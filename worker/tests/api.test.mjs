@@ -94,7 +94,7 @@ function setup() {
   function api(user, path, { method = 'GET', body, csrf = true } = {}) {
     const headers = {};
     if (user) headers.cookie = user.cookie;
-    if (method !== 'GET' && csrf) headers['x-quanti'] = '1';
+    if (method !== 'GET' && csrf) headers['x-quanty'] = '1';
     if (body !== undefined) headers['content-type'] = 'application/json';
     return fetchW(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   }
@@ -123,7 +123,7 @@ function sse(text) {
     return p === '[DONE]' ? '[DONE]' : JSON.parse(p);
   });
 }
-const chatBody = (extra = {}) => ({ model: 'quanti-fast', messages: [{ role: 'user', content: 'Hi' }], ...extra });
+const chatBody = (extra = {}) => ({ model: 'quanty-fast', messages: [{ role: 'user', content: 'Hi' }], ...extra });
 
 // ---------- /api/keys ----------
 test('create, list and revoke API keys', async () => {
@@ -229,12 +229,12 @@ test('GET /v1/models and /v1/models/:id', async () => {
   assert.ok(res.headers.get('x-request-id'));
   const list = await res.json();
   assert.equal(list.object, 'list');
-  assert.deepEqual(list.data.map((m) => m.id), ['quanti-pro', 'quanti-fast', 'quanti-think', 'quanti-code', 'quanti-open', 'quanti-vision']);
+  assert.deepEqual(list.data.map((m) => m.id), ['quanty-pro', 'quanty-fast', 'quanty-think', 'quanty-code', 'quanty-open', 'quanty-vision']);
   for (const m of list.data) assert.deepEqual(Object.keys(m).sort(), ['created', 'id', 'object', 'owned_by']);
 
   const one = await t.v1(key, '/v1/models/quanti-think');
   assert.equal(one.status, 200);
-  assert.equal((await one.json()).id, 'quanti-think');
+  assert.equal((await one.json()).id, 'quanty-think');
   for (const bad of ['constructor', '__proto__', 'gpt-4o']) {
     const r = await t.v1(key, '/v1/models/' + bad);
     assert.equal(r.status, 404);
@@ -297,7 +297,7 @@ test('non-stream completion: shape, passthrough and no history', async () => {
   t.AI.text = ['<think>plan</think>\n\n  The answer.  '];
   const res = await t.v1(key, '/v1/chat/completions', {
     body: {
-      model: 'quanti-fast', temperature: 0.2, top_p: 0.9, max_tokens: 100000, tools: [{ type: 'function' }], stop: ['x'],
+      model: 'quanty-fast', temperature: 0.2, top_p: 0.9, max_tokens: 100000, tools: [{ type: 'function' }], stop: ['x'],
       messages: [{ role: 'developer', content: 'Be terse.' }, { role: 'user', content: [{ type: 'text', text: 'a' }, { type: 'text', text: 'b' }] }],
     },
   });
@@ -305,7 +305,7 @@ test('non-stream completion: shape, passthrough and no history', async () => {
   const body = await res.json();
   assert.match(body.id, /^chatcmpl-/);
   assert.equal(body.object, 'chat.completion');
-  assert.equal(body.model, 'quanti-fast');
+  assert.equal(body.model, 'quanty-fast');
   assert.equal(typeof body.created, 'number');
   assert.equal(body.choices.length, 1);
   assert.deepEqual(body.choices[0].message, { role: 'assistant', content: 'The answer.', reasoning_content: 'plan' });
@@ -335,14 +335,14 @@ test('streaming completion: chunks, reasoning, usage and [DONE]', async () => {
   const { key } = await t.newKey(t.addUser('alice'));
   t.AI.text = ['\n Hel', 'lo'];
   t.AI.reasoning = ['think'];
-  const res = await t.v1(key, '/v1/chat/completions', { body: chatBody({ model: 'quanti-pro', stream: true, stream_options: { include_usage: true }, reasoning_effort: 'high' }) });
+  const res = await t.v1(key, '/v1/chat/completions', { body: chatBody({ model: 'quanty-pro', stream: true, stream_options: { include_usage: true }, reasoning_effort: 'high' }) });
   assert.equal(res.status, 200);
   assert.match(res.headers.get('content-type'), /^text\/event-stream/);
   assert.equal(res.headers.get('access-control-allow-origin'), '*');
   const ev = sse(await res.text());
   assert.equal(ev.at(-1), '[DONE]');
   const chunks = ev.slice(0, -1);
-  for (const c of chunks) { assert.equal(c.object, 'chat.completion.chunk'); assert.equal(c.model, 'quanti-pro'); assert.equal(c.id, chunks[0].id); }
+  for (const c of chunks) { assert.equal(c.object, 'chat.completion.chunk'); assert.equal(c.model, 'quanty-pro'); assert.equal(c.id, chunks[0].id); }
   assert.deepEqual(chunks[0].choices[0].delta, { role: 'assistant', content: '' });
   const text = chunks.map((c) => (c.choices[0] && c.choices[0].delta.content) || '').join('');
   assert.equal(text, 'Hello');
@@ -391,9 +391,9 @@ test('falls back to another model when the requested one fails', async () => {
   const t = setup();
   const { key } = await t.newKey(t.addUser('alice'));
   t.AI.fail.add('@cf/zai-org/glm-5.3');
-  const res = await t.v1(key, '/v1/chat/completions', { body: chatBody({ model: 'quanti-think' }) });
+  const res = await t.v1(key, '/v1/chat/completions', { body: chatBody({ model: 'quanty-think' }) });
   assert.equal(res.status, 200);
-  assert.equal((await res.json()).model, 'quanti-pro');
+  assert.equal((await res.json()).model, 'quanty-pro');
   assert.deepEqual(t.AI.calls.map((c) => c.id), ['@cf/zai-org/glm-5.3', '@cf/deepseek-ai/deepseek-v4.1-flash-1017']);
 });
 
@@ -408,14 +408,14 @@ test('all models failing returns 502 upstream_error', async () => {
   assert.equal(body.error.type, 'server_error');
 });
 
-test('images route a non-vision model to quanti-fast', async () => {
+test('images route a non-vision model to quanty-fast', async () => {
   const t = setup();
   const { key } = await t.newKey(t.addUser('alice'));
   const res = await t.v1(key, '/v1/chat/completions', {
-    body: { model: 'quanti-pro', messages: [{ role: 'user', content: [{ type: 'text', text: 'What is this?' }, { type: 'image_url', image_url: { url: PNG } }] }] },
+    body: { model: 'quanty-pro', messages: [{ role: 'user', content: [{ type: 'text', text: 'What is this?' }, { type: 'image_url', image_url: { url: PNG } }] }] },
   });
   assert.equal(res.status, 200);
-  assert.equal((await res.json()).model, 'quanti-fast');
+  assert.equal((await res.json()).model, 'quanty-fast');
   const call = t.AI.calls[0];
   assert.equal(call.id, '@cf/meta/llama-4-scout-17b-16e-instruct');
   assert.deepEqual(call.params.messages[0].content, [{ type: 'text', text: 'What is this?' }, { type: 'image_url', image_url: { url: PNG } }]);
@@ -492,7 +492,7 @@ test('daily, premium and capacity limits are shared with web chat', async () => 
 
   t.setCounter(`${uk}:msgs`, 0);
   t.setCounter(`${uk}:premium`, 25);
-  res = await t.v1(key, '/v1/chat/completions', { body: chatBody({ model: 'quanti-think' }) });
+  res = await t.v1(key, '/v1/chat/completions', { body: chatBody({ model: 'quanty-think' }) });
   assert.equal(res.status, 429);
   assert.equal((await res.json()).error.code, 'premium_limit_exceeded');
 
@@ -527,9 +527,61 @@ test('web /api/chat still works with a session and injects the system prompt', a
   assert.equal(t.counter(`u:alice:${today()}:msgs`), 1);
 });
 
+// ---------- rebrand compatibility ----------
+test('pre-rebrand quanti-* model ids are accepted and normalised to quanty-*', async () => {
+  const t = setup();
+  const { key } = await t.newKey(t.addUser('alice'));
+  const one = await t.v1(key, '/v1/models/quanti-think');
+  assert.equal(one.status, 200);
+  assert.equal((await one.json()).id, 'quanty-think');
+  for (const model of ['quanti-fast', 'quanty-fast', 'fast']) {
+    const res = await t.v1(key, '/v1/chat/completions', { body: chatBody({ model }) });
+    assert.equal(res.status, 200, model);
+    assert.equal((await res.json()).model, 'quanty-fast', model);
+  }
+  for (const bad of ['quanti-', 'quanti-gpt', 'quanty-constructor', 'quanti-__proto__']) {
+    const res = await t.v1(key, '/v1/chat/completions', { body: chatBody({ model: bad }) });
+    assert.equal(res.status, 404, bad);
+    assert.equal((await res.json()).error.code, 'model_not_found', bad);
+  }
+});
+
+test('web settings and chat accept prefixed model ids and store bare keys', async () => {
+  const t = setup();
+  const alice = t.addUser('alice');
+  const put = await t.api(alice, '/api/settings', { method: 'PUT', body: { defaultModel: 'quanti-code' } });
+  assert.equal(put.status, 200);
+  assert.equal((await put.json()).settings.defaultModel, 'code');
+  const res = await t.api(alice, '/api/chat', { method: 'POST', body: { content: 'hi', model: 'quanty-think' } });
+  assert.equal(res.status, 200);
+  await res.text();
+  await t.settle();
+  // calls[0] is the chat model; later calls are the background title generation.
+  assert.equal(t.AI.calls[0].id, '@cf/zai-org/glm-5.3');
+  assert.deepEqual(t.DB.db.prepare('SELECT DISTINCT model FROM messages').all().map((r) => r.model), ['think']);
+});
+
+test('CSRF accepts x-quanty and the legacy x-quanti header, and nothing else', async () => {
+  const t = setup();
+  const alice = t.addUser('alice');
+  const post = (headers) => t.fetchW('/api/keys', {
+    method: 'POST',
+    headers: { cookie: alice.cookie, 'content-type': 'application/json', ...headers },
+    body: JSON.stringify({ name: 'k' }),
+  });
+  assert.equal((await post({ 'x-quanty': '1' })).status, 201);
+  assert.equal((await post({ 'x-quanti': '1' })).status, 201);
+  for (const h of [{}, { 'x-quanty': '0' }, { 'x-quanti': 'true' }, { 'x-quanty': '1', origin: 'https://evil.example' }]) {
+    const r = await post(h);
+    assert.equal(r.status, 403, JSON.stringify(h));
+    assert.equal((await r.json()).error.code, 'CSRF');
+  }
+});
+
 test('health and static routing are unchanged', async () => {
   const t = setup();
   const res = await t.fetchW('/health');
+  // service id is kept as 'quanti-ai' on purpose (external monitoring may match it).
   assert.deepEqual(await res.json(), { ok: true, service: 'quanti-ai', build: 'test' });
   assert.equal((await t.fetchW('/v1x')).status, 404);
 });

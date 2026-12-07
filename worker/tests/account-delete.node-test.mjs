@@ -100,7 +100,7 @@ function setup(env = {}) {
 async function call(env, method, path, { as, body, csrf = true, headers = {} } = {}) {
   const h = { ...headers };
   if (as) h.cookie = `__Host-qs=${TOK[as]}`;
-  if (method !== 'GET' && method !== 'HEAD' && csrf) h['x-quanti'] = '1';
+  if (method !== 'GET' && method !== 'HEAD' && csrf) h['x-quanty'] = '1';
   let b;
   if (body !== undefined) { h['content-type'] = 'application/json'; b = JSON.stringify(body); }
   const ctx = { pending: [], waitUntil(p) { this.pending.push(p); } };

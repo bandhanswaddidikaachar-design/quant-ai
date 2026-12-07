@@ -93,7 +93,7 @@ function setup() {
 async function call(env, method, path, { as, body, csrf = true, headers: extra = {} } = {}) {
   const headers = { ...extra };
   if (as) headers.cookie = `__Host-qs=${TOK[as]}`;
-  if (method !== 'GET' && method !== 'HEAD' && csrf) headers['x-quanti'] = '1';
+  if (method !== 'GET' && method !== 'HEAD' && csrf) headers['x-quanty'] = '1';
   let b;
   if (body !== undefined) { headers['content-type'] = 'application/json'; b = JSON.stringify(body); }
   const ctx = { pending: [], waitUntil(p) { this.pending.push(p); } };
@@ -361,7 +361,7 @@ test('/v1 chat completions never include project instructions or memories', asyn
   const r = await call(env, 'POST', '/v1/chat/completions', {
     csrf: false,
     headers: { authorization: 'Bearer ' + API_KEY },
-    body: { model: 'quanti-fast', messages: [{ role: 'user', content: 'hi' }] },
+    body: { model: 'quanty-fast', messages: [{ role: 'user', content: 'hi' }] },
   });
   assert.equal(r.status, 200, r.text.slice(0, 200));
   assert.ok(env.AI.calls.length >= 1);

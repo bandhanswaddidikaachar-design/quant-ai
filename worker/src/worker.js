@@ -1,4 +1,4 @@
-// Quanti AI v1: Cloudflare Worker (API + static PWA shell).
+// Quanty v1: Cloudflare Worker (API + static PWA shell).
 // Bundled by scripts/deploy.mjs, which prepends `__ASSETS` and `__BUILD`.
 /* global __ASSETS, __BUILD */
 
@@ -7,14 +7,22 @@ const COOKIE = '__Host-qs';
 const enc = new TextEncoder();
 
 const MODELS = [
-  { key: 'pro', id: '@cf/deepseek-ai/deepseek-v4.1-flash-1017', name: 'Quanti Pro', engine: 'DeepSeek V4.1 Flash', desc: 'Smart all-rounder with long context. Turn on Think for harder questions.', reasoning: 'toggle', vision: false, maxTokens: 8192 },
-  { key: 'fast', id: '@cf/meta/llama-4-scout-17b-16e-instruct', name: 'Quanti Fast', engine: 'Llama 4 Scout 17B', desc: 'Quickest replies. Understands images.', reasoning: 'none', vision: true, maxTokens: 4096 },
-  { key: 'think', id: '@cf/zai-org/glm-5.3', name: 'Quanti Think', engine: 'GLM-5.3', desc: 'Strongest reasoning for hard problems. Daily limit applies.', reasoning: 'always', vision: false, maxTokens: 8192, premium: true },
-  { key: 'code', id: '@cf/qwen/qwen3.8-27b', name: 'Quanti Code', engine: 'Qwen 3.8 27B', desc: 'Programming, debugging and code review.', reasoning: 'always', vision: false, maxTokens: 8192 },
-  { key: 'open', id: '@cf/openai/gpt-oss-120b', name: 'Quanti Open', engine: 'gpt-oss-120b', desc: 'Open-weight reasoning model from OpenAI.', reasoning: 'always', vision: false, maxTokens: 8192 },
-  { key: 'vision', id: '@cf/google/gemma-4-26b-a4b-it', name: 'Quanti Vision', engine: 'Gemma 4 26B', desc: 'Careful reading of images, screenshots and charts.', reasoning: 'always', vision: true, maxTokens: 4096 },
+  { key: 'pro', id: '@cf/deepseek-ai/deepseek-v4.1-flash-1017', name: 'Quanty Pro', engine: 'DeepSeek V4.1 Flash', desc: 'Smart all-rounder with long context. Turn on Think for harder questions.', reasoning: 'toggle', vision: false, maxTokens: 8192 },
+  { key: 'fast', id: '@cf/meta/llama-4-scout-17b-16e-instruct', name: 'Quanty Fast', engine: 'Llama 4 Scout 17B', desc: 'Quickest replies. Understands images.', reasoning: 'none', vision: true, maxTokens: 4096 },
+  { key: 'think', id: '@cf/zai-org/glm-5.3', name: 'Quanty Think', engine: 'GLM-5.3', desc: 'Strongest reasoning for hard problems. Daily limit applies.', reasoning: 'always', vision: false, maxTokens: 8192, premium: true },
+  { key: 'code', id: '@cf/qwen/qwen3.8-27b', name: 'Quanty Code', engine: 'Qwen 3.8 27B', desc: 'Programming, debugging and code review.', reasoning: 'always', vision: false, maxTokens: 8192 },
+  { key: 'open', id: '@cf/openai/gpt-oss-120b', name: 'Quanty Open', engine: 'gpt-oss-120b', desc: 'Open-weight reasoning model from OpenAI.', reasoning: 'always', vision: false, maxTokens: 8192 },
+  { key: 'vision', id: '@cf/google/gemma-4-26b-a4b-it', name: 'Quanty Vision', engine: 'Gemma 4 26B', desc: 'Careful reading of images, screenshots and charts.', reasoning: 'always', vision: true, maxTokens: 4096 },
 ];
 const MODEL_BY_KEY = Object.fromEntries(MODELS.map((m) => [m.key, m]));
+// Accepts a bare key ("pro"), the current public id ("quanty-pro") or the
+// pre-rebrand id ("quanti-pro") and returns the bare key. Anything else is
+// returned unchanged so callers keep their existing validation.
+function modelKey(k) {
+  if (typeof k !== 'string') return k;
+  const m = /^quant[iy]-(.+)$/.exec(k);
+  return m && Object.hasOwn(MODEL_BY_KEY, m[1]) ? m[1] : k;
+}
 const TITLE_MODEL = '@cf/meta/llama-4-scout-17b-16e-instruct';
 const IMAGE_MODEL = '@cf/black-forest-labs/flux-1-schnell';
 const STT_MODEL = '@cf/openai/whisper-large-v3-turbo';
@@ -172,7 +180,7 @@ async function login(req, env) {
   try {
     r = await fetch(String(env.QUANTMAIL_API || 'https://api.quantmail.in').replace(/\/+$/, '') + '/v1/auth/login', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', accept: 'application/json', 'user-agent': 'QuantiAI/1.0 (+https://ai.quantrinity.in)' },
+      headers: { 'content-type': 'application/json', accept: 'application/json', 'user-agent': 'QuantyAI/1.0 (+https://ai.quantrinity.in)' },
       body: JSON.stringify({ identifier, password }),
     });
   } catch {
@@ -322,12 +330,12 @@ function shareMessage(m) {
   if (files) note += `<div class="sh-note">${files === 1 ? 'File attached' : files + ' files attached'} (not shared)</div>`;
   if (gen) note += `<div class="sh-note">${gen === 1 ? 'Generated image' : gen + ' generated images'} (not included)</div>`;
   if (m.role === 'user') return `<div class="msg user">${note}${m.content ? `<div class="bubble">${escHtml(m.content)}</div>` : ''}</div>`;
-  return `<div class="msg asst"><div class="head"><img src="/icon.svg" alt=""><b>Quanti</b></div>${note}${m.content ? `<div class="md">${shareMarkdown(m.content)}</div>` : ''}</div>`;
+  return `<div class="msg asst"><div class="head"><img src="/icon.svg" alt=""><b>Quanty</b></div>${note}${m.content ? `<div class="md">${shareMarkdown(m.content)}</div>` : ''}</div>`;
 }
 
 const SHARE_CSP = "default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 function shareHtml(status, title, main) {
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><title>${escHtml(title)}</title><link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="stylesheet" href="/app.css"><link rel="stylesheet" href="/share.css"></head><body class="share"><header class="sh-top"><a class="sh-brand" href="/"><img src="/icon.svg" alt="">Quanti</a><a class="btn primary" href="/">Try Quanti</a></header><main class="messages">${main}</main></body></html>`;
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><title>${escHtml(title)}</title><link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="stylesheet" href="/app.css"><link rel="stylesheet" href="/share.css"></head><body class="share"><header class="sh-top"><a class="sh-brand" href="/"><img src="/icon.svg" alt="">Quanty</a><a class="btn primary" href="/">Try Quanty</a></header><main class="messages">${main}</main></body></html>`;
   return new Response(html, {
     status,
     headers: securityHeaders({
@@ -340,7 +348,7 @@ function shareHtml(status, title, main) {
     }),
   });
 }
-const shareNotFound = () => shareHtml(404, 'Link not found · Quanti', '<div class="sh-head"><h1>This link is not available</h1><p class="sh-meta">The share link is invalid or was turned off by its owner.</p></div>');
+const shareNotFound = () => shareHtml(404, 'Link not found · Quanty', '<div class="sh-head"><h1>This link is not available</h1><p class="sh-meta">The share link is invalid or was turned off by its owner.</p></div>');
 
 async function sharePage(env, token) {
   if (!SHARE_TOKEN_RE.test(token)) return shareNotFound();
@@ -354,7 +362,7 @@ async function sharePage(env, token) {
   const date = new Date(row.shared_at).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' });
   const title = row.title || 'Shared chat';
   const body = results.length ? results.map(shareMessage).join('') : '<p class="sh-meta">This chat has no messages.</p>';
-  return shareHtml(200, `${title} · Quanti`, `<div class="sh-head"><h1>${escHtml(title)}</h1><p class="sh-meta">Shared from Quanti · ${escHtml(date)}</p></div>${body}<p class="sh-foot">This is a read-only copy of a Quanti chat. Attachments are not shared.</p>`);
+  return shareHtml(200, `${title} · Quanty`, `<div class="sh-head"><h1>${escHtml(title)}</h1><p class="sh-meta">Shared from Quanty · ${escHtml(date)}</p></div>${body}<p class="sh-foot">This is a read-only copy of a Quanty chat. Attachments are not shared.</p>`);
 }
 
 // ---------- projects & memory ----------
@@ -524,7 +532,7 @@ async function exportData(env, user) {
   return new Response(JSON.stringify(out, null, 2), {
     headers: {
       'content-type': 'application/json; charset=utf-8',
-      'content-disposition': `attachment; filename="quanti-export-${today()}.json"`,
+      'content-disposition': `attachment; filename="quanty-export-${today()}.json"`,
       'cache-control': 'no-store',
       'x-content-type-options': 'nosniff',
     },
@@ -617,7 +625,7 @@ function untag(s) { return String(s).replace(PROMPT_TAG_RE, ''); }
 
 function systemPrompt(user, model, settings, extra) {
   const date = new Date().toISOString().slice(0, 10);
-  let s = `You are Quanti, the AI assistant made by Quantrinity (quantrinity.in). Today's date is ${date} (UTC).
+  let s = `You are Quanty, the AI assistant made by Quantrinity (quantrinity.in). Today's date is ${date} (UTC).
 You are running as "${model.name}", powered by the open-weight model ${model.engine}. If asked which model you are, say this honestly. Never claim to be ChatGPT, Claude, Grok, Gemini or another company's product.
 Be helpful, accurate and direct. Match the user's language. Use Markdown: short paragraphs, headings for long answers, lists and tables when they help, and fenced code blocks with a language tag.
 When the user asks for a web page, UI, game, chart or visual demo, reply with one complete self-contained HTML file in a single \`\`\`html block (inline CSS and JS) so it can be previewed.
@@ -735,7 +743,7 @@ async function chat(req, env, ctx, user) {
   const L = limits(env);
   const body = await readJson(req, 200000);
   const settings = parseSettings(user);
-  const requested = MODEL_BY_KEY[body.model] || MODEL_BY_KEY[settings.defaultModel] || MODELS[0];
+  const requested = MODEL_BY_KEY[modelKey(body.model)] || MODEL_BY_KEY[modelKey(settings.defaultModel)] || MODELS[0];
   const content = typeof body.content === 'string' ? body.content : '';
   if (content.length > L.maxChars) return fail(413, 'TOO_LONG', `Message is longer than ${L.maxChars} characters.`);
   const regenerate = body.regenerate === true;
@@ -746,11 +754,11 @@ async function chat(req, env, ctx, user) {
   const d = today();
   const uk = `u:${user.id}:${d}`;
   const c0 = await counts(env, [`${uk}:neurons`, `g:${d}:neurons`]);
-  if (c0[`g:${d}:neurons`] >= L.globalNeurons) return fail(503, 'CAPACITY', 'Quanti has reached its capacity for today. Please try again tomorrow.');
+  if (c0[`g:${d}:neurons`] >= L.globalNeurons) return fail(503, 'CAPACITY', 'Quanty has reached its capacity for today. Please try again tomorrow.');
   if (c0[`${uk}:neurons`] >= L.userNeurons) return fail(429, 'DAILY_LIMIT', 'You have reached today\'s usage limit. It resets at 00:00 UTC.');
   if ((await bump(env, `${uk}:msgs`, 1, DAY_TTL)) > L.msgs) return fail(429, 'DAILY_LIMIT', `You have reached today's limit of ${L.msgs} messages. It resets at 00:00 UTC.`);
   if (requested.premium && (await bump(env, `${uk}:premium`, 1, DAY_TTL)) > L.premium) {
-    return fail(429, 'PREMIUM_LIMIT', `You have used today's ${L.premium} Quanti Think messages. Quanti Pro with Think on is a good alternative.`);
+    return fail(429, 'PREMIUM_LIMIT', `You have used today's ${L.premium} Quanty Think messages. Quanty Pro with Think on is a good alternative.`);
   }
 
   let conv;
@@ -868,7 +876,7 @@ async function chat(req, env, ctx, user) {
       }
     } catch (e) {
       console.error('stream failed', String(e && e.message || e).slice(0, 300));
-      errMsg = 'Quanti could not finish this reply. Try again or switch model.';
+      errMsg = 'Quanty could not finish this reply. Try again or switch model.';
     }
 
     const finalText = contentOut.replace(/^\s+/, '').replace(/\s+$/, '');
@@ -949,14 +957,14 @@ async function generateImage(req, env, user) {
   const bytes = b64ToBytes(r.image);
   if (!conv) conv = await createConversation(env, user, prompt.replace(/\s+/g, ' ').slice(0, 60), 'image', projectId);
   const key = `u/${user.id}/img_${crypto.randomUUID().replace(/-/g, '')}`;
-  await env.MEDIA.put(key, bytes, { httpMetadata: { contentType: 'image/jpeg' }, customMetadata: { name: 'quanti-image.jpg' } });
+  await env.MEDIA.put(key, bytes, { httpMetadata: { contentType: 'image/jpeg' }, customMetadata: { name: 'quanty-image.jpg' } });
   await bump(env, `g:${d}:images`, 1, DAY_TTL);
   await bump(env, `g:${d}:neurons`, 20, DAY_TTL);
   await bump(env, `${uk}:neurons`, 20, DAY_TTL);
 
   const t = now();
   const um = { id: rid('m_').slice(0, 26), role: 'user', content: prompt, model: 'image', attachments: [], created_at: t, reasoning: null };
-  const att = { key, name: 'quanti-image.jpg', type: 'image/jpeg', size: bytes.length, generated: true };
+  const att = { key, name: 'quanty-image.jpg', type: 'image/jpeg', size: bytes.length, generated: true };
   const am = { id: rid('m_').slice(0, 26), role: 'assistant', content: `Here is the image for: "${prompt.slice(0, 300)}"`, model: 'image', attachments: [att], created_at: t + 1, reasoning: null };
   await env.DB.batch([
     env.DB.prepare("INSERT INTO messages (id, conversation_id, role, content, model, created_at) VALUES (?1, ?2, 'user', ?3, 'image', ?4)").bind(um.id, conv.id, prompt, t),
@@ -1003,7 +1011,7 @@ async function upload(req, env, user) {
     }
     if (!hasText) {
       await env.MEDIA.delete(key);
-      return fail(422, 'UNREADABLE', 'Quanti could not read text from this document.');
+      return fail(422, 'UNREADABLE', 'Quanty could not read text from this document.');
     }
   }
   return json({ key, name, type: storedType.split(';')[0], size: bytes.length, hasText });
@@ -1072,7 +1080,8 @@ async function putSettings(req, env, user) {
   const b = await readJson(req, 20000);
   const s = parseSettings(user);
   if (typeof b.instructions === 'string') s.instructions = b.instructions.slice(0, 4000);
-  if (typeof b.defaultModel === 'string' && MODEL_BY_KEY[b.defaultModel]) s.defaultModel = b.defaultModel;
+  const dm = modelKey(b.defaultModel);
+  if (typeof dm === 'string' && MODEL_BY_KEY[dm]) s.defaultModel = dm;
   await env.DB.prepare('UPDATE users SET settings = ?1, updated_at = ?2 WHERE id = ?3').bind(JSON.stringify(s), now(), user.id).run();
   return json({ settings: s });
 }
@@ -1220,7 +1229,7 @@ async function v1Auth(req, env) {
   const h = (req.headers.get('authorization') || '').slice(0, 200).trim();
   const m = /^Bearer\s+(\S+)$/i.exec(h);
   if (!m || !API_KEY_RE.test(m[1])) {
-    throw new V1Error(401, 'invalid_api_key', 'Missing or invalid API key. Send it as "Authorization: Bearer qk_live_...". Create keys in Quanti settings.');
+    throw new V1Error(401, 'invalid_api_key', 'Missing or invalid API key. Send it as "Authorization: Bearer qk_live_...". Create keys in Quanty settings.');
   }
   const row = await env.DB.prepare(`SELECT k.id AS key_id, k.last_used_at, u.id, u.handle, u.email, u.display_name, u.settings
       FROM api_keys k JOIN users u ON u.id = k.user_id WHERE k.key_hash = ?1 AND k.revoked_at IS NULL`).bind(await sha256hex(m[1])).first();
@@ -1230,10 +1239,10 @@ async function v1Auth(req, env) {
 
 function v1ResolveModel(name) {
   if (typeof name !== 'string') return null;
-  const k = name.startsWith('quanti-') ? name.slice(7) : name;
+  const k = modelKey(name);
   return Object.hasOwn(MODEL_BY_KEY, k) ? MODEL_BY_KEY[k] : null;
 }
-const v1Model = (m) => ({ id: 'quanti-' + m.key, object: 'model', created: V1_CREATED, owned_by: 'quantrinity' });
+const v1Model = (m) => ({ id: 'quanty-' + m.key, object: 'model', created: V1_CREATED, owned_by: 'quantrinity' });
 
 async function v1Route(req, env, ctx, url, base) {
   const path = url.pathname.replace(/\/+$/, '');
@@ -1376,7 +1385,7 @@ async function v1Quota(env, user, model) {
   const d = today();
   const uk = `u:${user.id}:${d}`;
   const c0 = await counts(env, [`${uk}:neurons`, `g:${d}:neurons`]);
-  if (c0[`g:${d}:neurons`] >= L.globalNeurons) throw new V1Error(503, 'capacity', 'Quanti has reached its capacity for today. Please try again tomorrow.', null, { 'retry-after': String(secsToUtcMidnight()) });
+  if (c0[`g:${d}:neurons`] >= L.globalNeurons) throw new V1Error(503, 'capacity', 'Quanty has reached its capacity for today. Please try again tomorrow.', null, { 'retry-after': String(secsToUtcMidnight()) });
   const daily = (msg) => new V1Error(429, 'daily_limit_exceeded', msg, null, { 'retry-after': String(secsToUtcMidnight()) });
   if (c0[`${uk}:neurons`] >= L.userNeurons) throw daily('You have reached today\'s usage limit. It resets at 00:00 UTC.');
   if ((await bump(env, `${uk}:msgs`, 1, DAY_TTL)) > L.msgs) throw daily(`You have reached today's limit of ${L.msgs} messages. It resets at 00:00 UTC.`);
@@ -1501,7 +1510,7 @@ async function v1Chat(req, env, ctx, user, base) {
 
   const id = 'chatcmpl-' + crypto.randomUUID().replace(/-/g, '');
   const created = Math.floor(now() / 1000);
-  const modelId = 'quanti-' + used.key;
+  const modelId = 'quanty-' + used.key;
   const acc = { content: '', reasoning: '', usage: null, finish: null, started: false };
 
   if (!P.stream) {
@@ -1668,7 +1677,8 @@ async function handle(req, env, ctx) {
   if (path === '/api/admin' || path.startsWith('/api/admin/')) return adminApi(req, env, path, method);
 
   if (method !== 'GET' && method !== 'HEAD') {
-    if (req.headers.get('x-quanti') !== '1') return fail(403, 'CSRF', 'Forbidden');
+    // x-quanti is the pre-rebrand header; cached app.js builds may still send it.
+    if (req.headers.get('x-quanty') !== '1' && req.headers.get('x-quanti') !== '1') return fail(403, 'CSRF', 'Forbidden');
     const origin = req.headers.get('origin');
     if (origin && origin !== url.origin) return fail(403, 'CSRF', 'Forbidden');
   }
