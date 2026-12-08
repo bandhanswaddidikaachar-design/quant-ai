@@ -674,7 +674,12 @@
   }
 
   function openSidebar() { E.app.classList.add('sb-open'); E.backdrop.hidden = false; }
-  function closeSidebar() { E.app.classList.remove('sb-open'); E.backdrop.hidden = true; }
+  function closeSidebar() {
+    const wasOpen = E.app.classList.contains('sb-open');
+    E.app.classList.remove('sb-open'); E.backdrop.hidden = true;
+    // The closed mobile drawer is visibility:hidden, so move focus out of it instead of dropping it to <body>.
+    if (wasOpen && E.sidebar.contains(document.activeElement)) $('sbOpen').focus();
+  }
   $('sbOpen').addEventListener('click', openSidebar);
   $('sbClose').addEventListener('click', closeSidebar);
   E.backdrop.addEventListener('click', closeSidebar);
