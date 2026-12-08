@@ -105,7 +105,8 @@
         <div id="modelMenu" class="menu model-menu" role="listbox" aria-label="Choose model" hidden></div>
       </div>
       <div class="spacer"></div>
-      <button id="shareTop" class="icon-btn" type="button" aria-label="Share chat" title="Share" hidden><svg class="ic"><use href="#i-share"/></svg></button>
+      <button id="shareTop" class="share-top" type="button" aria-label="Share chat" title="Share" hidden><svg class="ic"><use href="#i-share"/></svg><span class="lbl">Share</span></button>
+      <button id="chatMore" class="icon-btn" type="button" aria-label="Chat options" aria-haspopup="menu" aria-expanded="false" hidden><svg class="ic"><use href="#i-more"/></svg></button>
       <button id="newChatTop" class="icon-btn" type="button" aria-label="New chat" title="New chat"><svg class="ic"><use href="#i-newchat"/></svg></button>
     </header>
 
@@ -138,10 +139,10 @@
         <div id="pending" class="pending" hidden></div>
         <textarea id="input" rows="1" placeholder="Message Quanty" aria-label="Message" enterkeyhint="send"></textarea>
         <div class="comp-row">
-          <button id="attachBtn" class="icon-btn" type="button" aria-label="Attach files" title="Attach images, PDFs, documents or code"><svg class="ic"><use href="#i-clip"/></svg></button>
+          <button id="plusBtn" class="icon-btn" type="button" aria-label="Add files and more" aria-haspopup="menu" aria-expanded="false" aria-controls="plusMenu"><svg class="ic"><use href="#i-plus"/></svg></button>
+          <div id="modePills" class="mode-pills"></div>
+          <div id="plusMenu" class="menu plus-menu" role="menu" hidden></div>
           <input id="fileInput" type="file" multiple hidden>
-          <button id="thinkBtn" class="chip-btn" type="button" aria-pressed="false" title="Think longer before answering"><svg class="ic sm"><use href="#i-bulb"/></svg><span>Think</span></button>
-          <button id="imageBtn" class="chip-btn" type="button" aria-pressed="false" title="Create an image"><svg class="ic sm"><use href="#i-image"/></svg><span>Image</span></button>
           <div class="spacer"></div>
           <button id="micBtn" class="icon-btn" type="button" aria-label="Voice input" title="Voice input"><svg class="ic"><use href="#i-mic"/></svg></button>
           <button id="sendBtn" class="send-btn" type="button" aria-label="Send" disabled><svg class="ic"><use href="#i-send"/></svg></button>
