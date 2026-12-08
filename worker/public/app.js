@@ -24,7 +24,7 @@
     pending: [], editId: null, imageMode: false,
     reason: lsGet('quanty.reason') === '1', search: '',
     rec: null, recTimer: 0, audio: null, audioMsg: null,
-    pvHtml: '', pvCode: '', menuConv: null,
+    pvHtml: '', pvCode: '', pvLang: '', pvKind: 'html', menuConv: null,
     projects: [], projId: null, mem: null,
   };
 
@@ -38,6 +38,8 @@
     input: $('input'), sendBtn: $('sendBtn'), attachBtn: $('attachBtn'), fileInput: $('fileInput'), thinkBtn: $('thinkBtn'),
     imageBtn: $('imageBtn'), micBtn: $('micBtn'), pending: $('pending'), editBanner: $('editBanner'), dropZone: $('dropZone'),
     ctx: $('ctxMenu'), settings: $('settings'), preview: $('preview'), pvFrame: $('pvFrame'),
+    pvCode: $('pvCode'), pvKind: $('pvKind'), pvReload: $('pvReload'),
+    pvTabPreview: $('pvTabPreview'), pvTabCode: $('pvTabCode'),
     lightbox: $('lightbox'), lbImg: $('lbImg'), lbDl: $('lbDl'), toasts: $('toasts'),
   };
 
@@ -1343,7 +1345,7 @@
     const code = box && box.querySelector('pre code');
     if (!code) return;
     if (btn.dataset.act === 'copy') copyText(code.textContent, btn);
-    if (btn.dataset.act === 'preview') openPreview(code.textContent);
+    if (btn.dataset.act === 'preview') openPreview(code.textContent, box.dataset.lang);
   });
 
   // ---------- edit ----------
@@ -1634,13 +1636,51 @@
   }
 
   // ---------- preview ----------
-  function openPreview(code) {
+  const pvTabs = [E.pvTabPreview, E.pvTabCode];
+  function selectPvTab(name, focus) {
+    const preview = name !== 'code';
+    for (const t of pvTabs) {
+      const on = (t === E.pvTabPreview) === preview;
+      t.setAttribute('aria-selected', String(on));
+      t.tabIndex = on ? 0 : -1;
+      if (on && focus) t.focus();
+    }
+    E.pvFrame.hidden = !preview;
+    E.pvCode.hidden = preview;
+    E.pvReload.hidden = !preview;
+    if (!preview) {
+      const c = E.pvCode.querySelector('code');
+      // A stale md.js without highlight() still shows the source, as plain text.
+      if (MD.highlight) c.innerHTML = MD.highlight(S.pvLang, S.pvCode);
+      else c.textContent = S.pvCode;
+    }
+  }
+  for (const t of pvTabs) {
+    t.addEventListener('click', () => selectPvTab(t === E.pvTabCode ? 'code' : 'preview', false));
+    t.addEventListener('keydown', (e) => {
+      let i = pvTabs.indexOf(t);
+      if (e.key === 'ArrowRight') i = (i + 1) % pvTabs.length;
+      else if (e.key === 'ArrowLeft') i = (i - 1 + pvTabs.length) % pvTabs.length;
+      else if (e.key === 'Home') i = 0;
+      else if (e.key === 'End') i = pvTabs.length - 1;
+      else return;
+      e.preventDefault();
+      selectPvTab(pvTabs[i] === E.pvTabCode ? 'code' : 'preview', true);
+    });
+  }
+  function openPreview(code, lang) {
     S.pvCode = code;
+    const l = String(lang || '').toLowerCase();
+    const svg = l === 'svg' || /^\s*(?:<\?xml[^>]*>\s*)?<svg[\s>]/i.test(code);
+    S.pvKind = svg ? 'svg' : 'html';
+    S.pvLang = l || S.pvKind;
+    E.pvKind.textContent = svg ? 'SVG' : 'HTML';
     const full = /<!doctype html|<html[\s>]/i.test(code);
     S.pvHtml = full ? code
       : '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
         '<style>html,body{margin:0;min-height:100%}body{min-height:100vh;display:flex;align-items:center;justify-content:center;font-family:system-ui,sans-serif}svg{max-width:100%;height:auto}</style>' +
         '</head><body>' + code + '</body></html>';
+    selectPvTab('preview', false);
     E.preview.hidden = false;
     E.app.classList.add('pv-open');
     loadPreview();
@@ -1658,9 +1698,27 @@
     });
     E.pvFrame.append(f);
   }
-  function closePreview() { E.preview.hidden = true; E.app.classList.remove('pv-open'); E.pvFrame.textContent = ''; }
-  $('pvReload').addEventListener('click', loadPreview);
+  function closePreview() {
+    E.preview.hidden = true;
+    E.app.classList.remove('pv-open');
+    E.pvFrame.textContent = '';
+    E.pvCode.querySelector('code').textContent = '';
+    selectPvTab('preview', false);
+  }
+  E.pvReload.addEventListener('click', loadPreview);
   $('pvCopy').addEventListener('click', (e) => copyText(S.pvCode, e.currentTarget));
+  $('pvDownload').addEventListener('click', () => {
+    const svg = S.pvKind === 'svg';
+    const url = URL.createObjectURL(new Blob([S.pvCode], { type: svg ? 'image/svg+xml' : 'text/html' }));
+    const a = el('a');
+    a.href = url;
+    a.download = svg ? 'quanty-artifact.svg' : 'quanty-artifact.html';
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast('Downloaded');
+  });
   $('pvClose').addEventListener('click', closePreview);
 
   // ---------- lightbox ----------

@@ -120,13 +120,19 @@
       </section>
       <aside id="preview" class="preview" aria-label="Preview" hidden>
         <div class="pv-head">
-          <span class="pv-title"><svg class="ic sm"><use href="#i-play"/></svg>Preview</span>
+          <span class="pv-title"><svg class="ic sm"><use href="#i-play"/></svg><span class="pv-title-text" id="pvKind">HTML</span></span>
+          <div class="pv-tabs" role="tablist" aria-label="Artifact view">
+            <button id="pvTabPreview" class="pv-tab" type="button" role="tab" aria-selected="true" aria-controls="pvFrame" tabindex="0">Preview</button>
+            <button id="pvTabCode" class="pv-tab" type="button" role="tab" aria-selected="false" aria-controls="pvCode" tabindex="-1">Code</button>
+          </div>
           <div class="spacer"></div>
           <button id="pvReload" class="icon-btn sm" type="button" aria-label="Reload preview" title="Reload"><svg class="ic"><use href="#i-refresh"/></svg></button>
           <button id="pvCopy" class="icon-btn sm" type="button" aria-label="Copy code" title="Copy code"><svg class="ic"><use href="#i-copy"/></svg></button>
+          <button id="pvDownload" class="icon-btn sm" type="button" aria-label="Download" title="Download"><svg class="ic"><use href="#i-download"/></svg></button>
           <button id="pvClose" class="icon-btn sm" type="button" aria-label="Close preview" title="Close"><svg class="ic"><use href="#i-x"/></svg></button>
         </div>
-        <div id="pvFrame" class="pv-frame"></div>
+        <div id="pvFrame" class="pv-frame" role="tabpanel" aria-labelledby="pvTabPreview"></div>
+        <pre id="pvCode" class="pv-code" role="tabpanel" aria-labelledby="pvTabCode" hidden><code></code></pre>
       </aside>
     </div>
 

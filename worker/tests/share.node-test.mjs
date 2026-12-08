@@ -128,7 +128,7 @@ test('owner creates a link; the public page renders an escaped read-only snapsho
   assert.ok(!/<img src=x/i.test(html), 'assistant HTML is escaped');
   assert.ok(html.includes('&lt;b&gt;Plan&lt;/b&gt;'), 'title is escaped');
   assert.ok(html.includes('<strong>bold</strong>'), 'markdown is rendered');
-  assert.ok(html.includes('console.log(1)'));
+  assert.ok(html.replace(/<[^>]+>/g, '').includes('console.log(1)'));
   assert.ok(!html.includes('code-acts') && !html.includes('<button'), 'no app-only buttons');
   assert.ok(html.includes('File attached (not shared)'));
   assert.ok(!html.includes('secret.pdf') && !html.includes('u/uA/'), 'attachment names and keys are not leaked');
