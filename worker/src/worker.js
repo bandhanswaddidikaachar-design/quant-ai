@@ -964,7 +964,7 @@ async function chat(req, env, ctx, user) {
       try { canTools = await tools.toolsAvailable(env, user.id); } catch (e) {
         console.error('tools check failed', String(e && e.message || e).slice(0, 200));
       }
-      if (canTools) {
+      if (canTools && body.connectors !== false) {
         let ran = 0;
         try {
           const messages = await buildModelMessages(env, user, model, settings, rows, extra);
