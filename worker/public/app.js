@@ -26,6 +26,7 @@
     rec: null, recTimer: 0, audio: null, audioMsg: null,
     pvHtml: '', pvCode: '', pvLang: '', pvKind: 'html', menuConv: null,
     projects: [], projId: null, mem: null,
+    connCache: { at: 0, list: null }, connOff: false,
   };
 
   const E = {
@@ -35,9 +36,9 @@
     projList: $('projList'), emptyProj: $('emptyProj'),
     avatar: $('avatar'), userName: $('userName'), modelBtn: $('modelBtn'), modelName: $('modelName'), modelMenu: $('modelMenu'),
     main: $('main'), thread: $('thread'), empty: $('empty'), greet: $('greet'), messages: $('messages'), jump: $('jump'),
-    input: $('input'), sendBtn: $('sendBtn'), attachBtn: $('attachBtn'), fileInput: $('fileInput'), thinkBtn: $('thinkBtn'),
-    imageBtn: $('imageBtn'), micBtn: $('micBtn'), pending: $('pending'), editBanner: $('editBanner'), dropZone: $('dropZone'),
-    ctx: $('ctxMenu'), settings: $('settings'), preview: $('preview'), pvFrame: $('pvFrame'),
+    input: $('input'), sendBtn: $('sendBtn'), plusBtn: $('plusBtn'), plusMenu: $('plusMenu'), modePills: $('modePills'), fileInput: $('fileInput'),
+    micBtn: $('micBtn'), pending: $('pending'), editBanner: $('editBanner'), dropZone: $('dropZone'),
+    ctx: $('ctxMenu'), chatMore: $('chatMore'), settings: $('settings'), preview: $('preview'), pvFrame: $('pvFrame'),
     pvCode: $('pvCode'), pvKind: $('pvKind'), pvReload: $('pvReload'),
     pvTabPreview: $('pvTabPreview'), pvTabCode: $('pvTabCode'),
     lightbox: $('lightbox'), lbImg: $('lbImg'), lbDl: $('lbDl'), toasts: $('toasts'),
@@ -245,7 +246,11 @@
     document.title = c && c.title && c.title !== 'New chat' ? c.title + ' · Quanty' : 'Quanty';
     syncShareBtn();
   }
-  function syncShareBtn() { $('shareTop').hidden = !S.convId; }
+  function syncShareBtn() {
+    const has = !!S.convId;
+    $('shareTop').hidden = !has;
+    E.chatMore.hidden = !has;
+  }
 
   function newChat(push = true) {
     stop();
@@ -253,7 +258,9 @@
     S.convId = null;
     S.messages = [];
     S.loading = false;
+    S.connOff = false;
     cancelEdit();
+    updateComposer();
     closePreview();
     clearToolActs();
     if (push && location.pathname !== '/') history.pushState(null, '', '/');
@@ -270,7 +277,9 @@
     S.convId = id;
     S.messages = [];
     S.loading = true;
+    S.connOff = false;
     cancelEdit();
+    updateComposer();
     closePreview();
     clearToolActs();
     syncShareBtn();
@@ -514,12 +523,15 @@
     }
   }
 
-  function openConvMenu(c, anchor) {
+  function openConvMenu(c, anchor, opts) {
     closeMenus();
+    const header = !!(opts && opts.header);
     S.menuConv = c.id;
     anchor.setAttribute('aria-expanded', 'true');
     const m = E.ctx;
     m.textContent = '';
+    const sheet = header && matchMedia('(max-width: 600px)').matches;
+    m.classList.toggle('sheet', sheet);
     const item = (ic, label, fn, cls) => {
       const b = el('button', cls || '');
       b.type = 'button';
@@ -528,26 +540,47 @@
       b.addEventListener('click', () => { closeMenus(); fn(); });
       m.append(b);
     };
-    item('edit', 'Rename', () => startRename(c));
+    if (!header) item('edit', 'Rename', () => startRename(c));
     item('pin', c.pinned ? 'Unpin' : 'Pin', () => patchConv(c, { pinned: !c.pinned }));
     // Deferred so the document click handler does not close the new menu on the same click.
     item('folder', 'Move to project', () => setTimeout(() => openMoveMenu(c, anchor), 0));
-    item('share', 'Share', () => openShare(c));
+    if (!header) item('share', 'Share', () => openShare(c));
     item('download', 'Export as Markdown', () => exportConv(c));
     item('trash', 'Delete', () => deleteConv(c), 'danger');
-    showCtx(anchor);
+    showCtx(anchor, sheet);
   }
 
-  function showCtx(anchor) {
+  function showCtx(anchor, sheet) {
     const m = E.ctx;
     m.hidden = false;
-    const r = anchor.getBoundingClientRect();
-    const w = m.offsetWidth, h = m.offsetHeight;
-    m.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px';
-    m.style.top = (r.bottom + h + 8 > innerHeight ? Math.max(8, r.top - h - 4) : r.bottom + 4) + 'px';
+    if (sheet) {
+      m.style.left = '';
+      m.style.top = '';
+    } else {
+      const r = anchor.getBoundingClientRect();
+      const w = m.offsetWidth, h = m.offsetHeight;
+      m.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px';
+      m.style.top = (r.bottom + h + 8 > innerHeight ? Math.max(8, r.top - h - 4) : r.bottom + 4) + 'px';
+    }
     const f = m.querySelector('button[aria-checked=true]') || m.querySelector('button');
     if (f) f.focus();
   }
+  // W14 follow-up: arrow/Home/End navigation for the shared chat context menu.
+  E.ctx.addEventListener('keydown', (e) => {
+    const items = [...E.ctx.querySelectorAll('[role="menuitem"],[role="menuitemradio"]')]
+      .filter((b) => !b.disabled && b.getAttribute('aria-disabled') !== 'true');
+    const i = items.indexOf(document.activeElement);
+    let j = -1;
+    if (e.key === 'ArrowDown') j = i < 0 ? 0 : (i + 1) % items.length;
+    else if (e.key === 'ArrowUp') j = i <= 0 ? items.length - 1 : i - 1;
+    else if (e.key === 'Home') j = 0;
+    else if (e.key === 'End') j = items.length - 1;
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeMenus(); return; }
+    else if (e.key === 'Tab') { closeMenus(); return; }
+    if (j < 0 || !items.length) return;
+    e.preventDefault();
+    items[j].focus();
+  });
 
   // Second step of the chat menu: pick a project (or none) for the chat.
   function openMoveMenu(c, anchor) {
@@ -842,35 +875,72 @@
   function closeMenus() {
     // Escape or Tab from inside the model list returns focus to its button.
     const inModel = E.modelMenu.contains(document.activeElement);
+    const inPlus = E.plusMenu.contains(document.activeElement);
     E.modelMenu.hidden = true;
     E.modelBtn.setAttribute('aria-expanded', 'false');
     E.ctx.hidden = true;
+    E.ctx.classList.remove('sheet');
+    E.chatMore.setAttribute('aria-expanded', 'false');
+    E.plusMenu.hidden = true;
+    E.plusBtn.setAttribute('aria-expanded', 'false');
     S.menuConv = null;
     for (const b of E.convList.querySelectorAll('.more[aria-expanded=true]')) b.setAttribute('aria-expanded', 'false');
     if (inModel) E.modelBtn.focus();
+    else if (inPlus) E.plusBtn.focus();
   }
   document.addEventListener('click', (e) => {
     if (!E.modelMenu.hidden && !E.modelMenu.contains(e.target) && !E.modelBtn.contains(e.target)) closeMenus();
     if (!E.ctx.hidden && !E.ctx.contains(e.target)) closeMenus();
+    if (!E.plusMenu.hidden && !E.plusMenu.contains(e.target) && !E.plusBtn.contains(e.target)) closeMenus();
   });
   E.convList.addEventListener('scroll', () => { if (!E.ctx.hidden) closeMenus(); }, { passive: true });
 
   // ---------- composer state ----------
   function setImageMode(on) {
     S.imageMode = on;
-    E.imageBtn.setAttribute('aria-pressed', String(on));
     renderModelMenu();
     updateComposer();
   }
   function updateComposer() {
     const m = S.model;
     const canThink = !S.imageMode && m && m.reasoning === 'toggle';
-    E.thinkBtn.hidden = !canThink;
-    E.thinkBtn.setAttribute('aria-pressed', String(!!S.reason));
-    E.attachBtn.disabled = S.imageMode;
+    renderModePills(canThink);
     E.input.placeholder = S.imageMode ? 'Describe an image to create' : S.editId ? 'Edit your message' : 'Message ' + (m ? m.name : 'Quanty');
     renderPending();
     updateSend();
+  }
+  function renderModePills(canThink) {
+    const box = E.modePills;
+    box.textContent = '';
+    if (S.imageMode) {
+      const p = el('button', 'mode-pill');
+      p.type = 'button';
+      p.setAttribute('aria-label', 'Turn off Image');
+      p.append(icon('image', 'sm'), el('span', '', 'Image'), icon('x', 'sm mp-x'));
+      p.addEventListener('click', () => { setImageMode(false); E.input.focus(); });
+      box.append(p);
+    }
+    if (canThink && S.reason) {
+      const p = el('button', 'mode-pill');
+      p.type = 'button';
+      p.setAttribute('aria-label', 'Turn off Think longer');
+      p.append(icon('bulb', 'sm'), el('span', '', 'Think'), icon('x', 'sm mp-x'));
+      p.addEventListener('click', () => {
+        S.reason = false;
+        lsSet('quanty.reason', '0');
+        updateComposer();
+        E.input.focus();
+      });
+      box.append(p);
+    }
+    if (S.connOff) {
+      const p = el('button', 'mode-pill');
+      p.type = 'button';
+      p.setAttribute('aria-label', 'Turn connectors back on');
+      p.append(icon('share', 'sm'), el('span', '', 'Connectors off'), icon('x', 'sm mp-x'));
+      p.addEventListener('click', () => { S.connOff = false; updateComposer(); E.input.focus(); });
+      box.append(p);
+    }
   }
   function updateSend() {
     const b = E.sendBtn;
@@ -903,13 +973,123 @@
     if (e.key === 'Escape' && S.editId) { e.preventDefault(); cancelEdit(); }
   });
   E.sendBtn.addEventListener('click', () => { if (S.abort) stop(); else if (!S.busy) send(); });
-  E.thinkBtn.addEventListener('click', () => {
-    S.reason = !S.reason;
-    lsSet('quanty.reason', S.reason ? '1' : '0');
-    updateComposer();
-  });
-  E.imageBtn.addEventListener('click', () => { setImageMode(!S.imageMode); E.input.focus(); });
   $('editCancel').addEventListener('click', cancelEdit);
+
+  // ---------- add menu (plus) ----------
+  function plusItems() {
+    return [...E.plusMenu.querySelectorAll('button')].filter((b) => !b.disabled && b.getAttribute('aria-disabled') !== 'true');
+  }
+  function openPlusMenu(focusLast) {
+    closeMenus();
+    renderPlusMenu();
+    E.plusMenu.hidden = false;
+    E.plusBtn.setAttribute('aria-expanded', 'true');
+    const items = plusItems();
+    if (items.length) items[focusLast ? items.length - 1 : 0].focus();
+  }
+  function renderPlusMenu() {
+    const m = E.plusMenu;
+    m.textContent = '';
+    const canThink = !S.imageMode && S.model && S.model.reasoning === 'toggle';
+    const addItem = (ic, label, role, fn, opts) => {
+      const o = opts || {};
+      const b = el('button');
+      b.type = 'button';
+      b.setAttribute('role', role);
+      if (o.checked !== undefined) b.setAttribute('aria-checked', String(!!o.checked));
+      if (o.disabled) { b.disabled = true; b.setAttribute('aria-disabled', 'true'); }
+      b.append(icon(ic, 'sm'), el('span', '', label));
+      b.addEventListener('click', () => { closeMenus(); fn(); });
+      m.append(b);
+    };
+    addItem('clip', 'Add photos and files', 'menuitem', () => E.fileInput.click(), { disabled: S.imageMode });
+    addItem('image', 'Create image', 'menuitemcheckbox', () => { setImageMode(!S.imageMode); E.input.focus(); }, { checked: S.imageMode });
+    if (canThink) addItem('bulb', 'Think longer', 'menuitemcheckbox', () => {
+      S.reason = !S.reason;
+      lsSet('quanty.reason', S.reason ? '1' : '0');
+      updateComposer();
+      E.input.focus();
+    }, { checked: S.reason });
+    m.append(el('div', 'pm-divider'), el('div', 'pm-label', 'Connectors'));
+    const box = el('div', 'pm-conns');
+    m.append(box);
+    paintConns(box);
+
+    async function paintConns(box) {
+      const cached = S.connCache;
+      if (cached && cached.list && Date.now() - cached.at < 60000) { paintRows(box, cached.list); return; }
+      box.textContent = '';
+      box.append(el('div', 'pm-status', 'Loading…'));
+      try {
+        const list = (await apiJson('/api/connectors')).connectors || [];
+        S.connCache = { at: Date.now(), list };
+        if (box.isConnected) paintRows(box, list);
+      } catch {
+        if (!box.isConnected) return;
+        box.textContent = '';
+        box.append(el('div', 'pm-status', 'Could not load connectors'));
+      }
+    }
+    function paintRows(box, list) {
+      box.textContent = '';
+      const rows = list.length ? list : [{ id: 'quantmail', name: 'QuantMail' }];
+      const manage = () => { closeMenus(); openSettings(); selectSettingsTab('connectors', false); };
+      let anyOn = false;
+      for (const c of rows) {
+        const row = el('button', 'pm-conn');
+        row.type = 'button';
+        row.append(el('span', 'pm-name', c.name || 'Connector'));
+        if (c.connected) {
+          // Per-chat toggle: off sends connectors:false so the server skips connector tools for this chat.
+          anyOn = true;
+          const on = !S.connOff;
+          row.setAttribute('role', 'menuitemcheckbox');
+          row.setAttribute('aria-checked', String(on));
+          row.append(el('span', 'pm-state', on ? 'On for this chat' : 'Off for this chat'));
+          if (on) row.append(icon('check', 'sm pm-check'));
+          row.addEventListener('click', () => { closeMenus(); S.connOff = !S.connOff; updateComposer(); E.input.focus(); });
+        } else {
+          row.setAttribute('role', 'menuitem');
+          row.append(el('span', 'pm-connect', c.status === 'invalid' ? 'Reconnect' : 'Connect'));
+          row.addEventListener('click', manage);
+        }
+        box.append(row);
+      }
+      if (anyOn) {
+        const b = el('button', 'pm-manage');
+        b.type = 'button';
+        b.setAttribute('role', 'menuitem');
+        b.append(icon('share', 'sm'), el('span', '', 'Manage connectors'));
+        b.addEventListener('click', manage);
+        box.append(b);
+      }
+    }
+  }
+  E.plusBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!E.plusMenu.hidden) { closeMenus(); return; }
+    openPlusMenu(false);
+  });
+  E.plusBtn.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (E.plusMenu.hidden) openPlusMenu(e.key === 'ArrowUp');
+    }
+  });
+  E.plusMenu.addEventListener('keydown', (e) => {
+    const items = plusItems();
+    const i = items.indexOf(document.activeElement);
+    let j = -1;
+    if (e.key === 'ArrowDown') j = i < 0 ? 0 : (i + 1) % items.length;
+    else if (e.key === 'ArrowUp') j = i <= 0 ? items.length - 1 : i - 1;
+    else if (e.key === 'Home') j = 0;
+    else if (e.key === 'End') j = items.length - 1;
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeMenus(); return; }
+    else if (e.key === 'Tab') { closeMenus(); return; }
+    if (j < 0 || !items.length) return;
+    e.preventDefault();
+    items[j].focus();
+  });
 
   function setBusy(on) {
     S.busy = on;
@@ -918,7 +1098,6 @@
   }
 
   // ---------- attachments ----------
-  E.attachBtn.addEventListener('click', () => E.fileInput.click());
   E.fileInput.addEventListener('change', () => { addFiles(E.fileInput.files); E.fileInput.value = ''; });
   E.input.addEventListener('paste', (e) => {
     const files = [...(e.clipboardData && e.clipboardData.files || [])];
@@ -1393,6 +1572,7 @@
       attachments: files.map((f) => ({ key: f.key })),
       reason: S.model.reasoning === 'toggle' && !!S.reason,
     };
+    if (S.connOff) body.connectors = false;
     if (S.convId) body.conversationId = S.convId;
     else if (S.projId) body.projectId = S.projId;
     if (regenerate) body.regenerate = true;
@@ -2240,6 +2420,12 @@
     } catch (e) { if (sh.conv === c.id) sh.status.textContent = e.message; }
   }
   $('shareTop').addEventListener('click', () => { const c = S.convs.find((x) => x.id === S.convId) || (S.convId && { id: S.convId }); openShare(c); });
+  E.chatMore.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const c = S.convs.find((x) => x.id === S.convId);
+    if (!c) return;
+    openConvMenu(c, E.chatMore, { header: true });
+  });
   $('shClose').addEventListener('click', () => sh.dlg.close());
   sh.dlg.addEventListener('click', (e) => { if (e.target === sh.dlg) sh.dlg.close(); });
   sh.dlg.addEventListener('close', () => { sh.conv = null; sh.url.value = ''; });
@@ -2354,7 +2540,7 @@
     }
     if (e.key === 'Escape') {
       if (!E.lightbox.hidden) { closeLightbox(); return; }
-      if (!E.modelMenu.hidden || !E.ctx.hidden) { closeMenus(); return; }
+      if (!E.modelMenu.hidden || !E.ctx.hidden || !E.plusMenu.hidden) { closeMenus(); return; }
       if (E.settings.open || $('shareDlg').open || $('projDlg').open || $('memDlg').open) return;
       if (!E.preview.hidden) { closePreview(); return; }
       if (E.app.classList.contains('sb-open')) { closeSidebar(); return; }
