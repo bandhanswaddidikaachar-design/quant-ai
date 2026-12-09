@@ -123,6 +123,13 @@ kbd.kbd{font:11px var(--mono);color:var(--fg3);margin-left:auto}
 .conv .more .ic{width:17px;height:17px}
 .conv:hover .more,.conv.active .more,.conv .more[aria-expanded=true]{opacity:1}
 .conv .more:hover{color:var(--fg);background:var(--bg4)}
+/* Touch screens have no hover: keep the row menu visible and give touch targets room. */
+@media (hover:none) and (pointer:coarse){
+  .conv .more{opacity:.7;width:36px;height:36px}
+  .conv a{padding:10px 10px}
+  .icon-btn{width:40px;height:40px}
+  .icon-btn.sm,.proj-head .icon-btn.sm{width:36px;height:36px}
+}
 .conv input{flex:1;min-width:0;margin:3px;padding:5px 8px;border-radius:8px;border:1px solid var(--line2);background:var(--bg);outline:none;font-size:14px}
 .conv-empty{color:var(--fg3);font-size:13.5px;padding:16px 10px;text-align:center}
 .proj-head{display:flex;align-items:center;justify-content:space-between;padding:8px 6px 0 10px;font-size:12px;font-weight:500;color:var(--fg3)}
@@ -423,6 +430,11 @@ kbd.kbd{font:11px var(--mono);color:var(--fg3);margin-left:auto}
   .st-tabs{width:auto;flex-direction:row;overflow-x:auto;overflow-y:hidden;padding:4px 14px 8px;border-bottom:1px solid var(--line)}
   .st-tab{width:auto;flex:none;white-space:nowrap}
   .st-panel{border-left:0;padding-left:22px}
+}
+@media (max-width:600px){
+  /* Six tabs do not fit one row on a phone; wrap so none hides off-screen. */
+  .st-tabs{flex-wrap:wrap;overflow-x:visible;gap:4px}
+  .st-tab{padding:8px 12px;min-height:40px}
 }
 .usage{display:grid;gap:10px}
 .u-row{display:grid;grid-template-columns:110px 1fr auto;gap:12px;align-items:center;font-size:13.5px}
