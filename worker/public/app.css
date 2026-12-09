@@ -123,13 +123,6 @@ kbd.kbd{font:11px var(--mono);color:var(--fg3);margin-left:auto}
 .conv .more .ic{width:17px;height:17px}
 .conv:hover .more,.conv.active .more,.conv .more[aria-expanded=true]{opacity:1}
 .conv .more:hover{color:var(--fg);background:var(--bg4)}
-/* Touch screens have no hover: keep the row menu visible and give touch targets room. */
-@media (hover:none) and (pointer:coarse){
-  .conv .more{opacity:.7;width:36px;height:36px}
-  .conv a{padding:10px 10px}
-  .icon-btn{width:40px;height:40px}
-  .icon-btn.sm,.proj-head .icon-btn.sm{width:36px;height:36px}
-}
 .conv input{flex:1;min-width:0;margin:3px;padding:5px 8px;border-radius:8px;border:1px solid var(--line2);background:var(--bg);outline:none;font-size:14px}
 .conv-empty{color:var(--fg3);font-size:13.5px;padding:16px 10px;text-align:center}
 .proj-head{display:flex;align-items:center;justify-content:space-between;padding:8px 6px 0 10px;font-size:12px;font-weight:500;color:var(--fg3)}
@@ -553,3 +546,10 @@ kbd.key{font:12px var(--mono);padding:2px 7px;border-radius:6px;border:1px solid
 }
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.001s!important;animation-iteration-count:1!important;transition-duration:.001s!important}}
 .stop-note{color:var(--fg3);font-style:italic;font-size:13px;margin-top:6px}
+/* Touch screens have no hover: keep the row menu visible and give sidebar controls 44px targets. Placed last so it wins the cascade. */
+@media (hover:none) and (pointer:coarse){
+  .conv .more{opacity:.7;width:36px;height:36px}
+  .conv a{padding:10px 10px}
+  .sb-toggle,#sbClose{width:44px;height:44px}
+  .proj-head .icon-btn.sm,.proj-acts .icon-btn.sm{width:36px;height:36px}
+}
