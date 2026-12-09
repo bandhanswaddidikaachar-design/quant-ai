@@ -424,6 +424,11 @@ kbd.kbd{font:11px var(--mono);color:var(--fg3);margin-left:auto}
   .st-tab{width:auto;flex:none;white-space:nowrap}
   .st-panel{border-left:0;padding-left:22px}
 }
+@media (max-width:600px){
+  /* Six tabs do not fit one row on a phone; wrap so none hides off-screen. */
+  .st-tabs{flex-wrap:wrap;overflow-x:visible;gap:4px}
+  .st-tab{padding:8px 12px;min-height:40px}
+}
 .usage{display:grid;gap:10px}
 .u-row{display:grid;grid-template-columns:110px 1fr auto;gap:12px;align-items:center;font-size:13.5px}
 .u-row span:last-child{color:var(--fg3);font-variant-numeric:tabular-nums}
@@ -541,3 +546,10 @@ kbd.key{font:12px var(--mono);padding:2px 7px;border-radius:6px;border:1px solid
 }
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.001s!important;animation-iteration-count:1!important;transition-duration:.001s!important}}
 .stop-note{color:var(--fg3);font-style:italic;font-size:13px;margin-top:6px}
+/* Touch screens have no hover: keep the row menu visible and give sidebar controls 44px targets. Placed last so it wins the cascade. */
+@media (hover:none) and (pointer:coarse){
+  .conv .more{opacity:.7;width:36px;height:36px}
+  .conv a{padding:10px 10px}
+  .sb-toggle,#sbClose{width:44px;height:44px}
+  .proj-head .icon-btn.sm,.proj-acts .icon-btn.sm{width:36px;height:36px}
+}
