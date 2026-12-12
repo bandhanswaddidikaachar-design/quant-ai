@@ -1,0 +1,51 @@
+{
+  "pack": "paths",
+  "packVersion": 1,
+  "rules": [
+    {
+      "ruleId": "PATH_TRAVERSAL",
+      "code": "PATH_TRAVERSAL",
+      "severity": "P0",
+      "category": "paths",
+      "pattern": "(?:^|[\\s\"'`(=:])['\"]?\\.\\.[/\\\\]",
+      "flags": "i",
+      "message": "Relative path escapes the declared workspace root"
+    },
+    {
+      "ruleId": "PATH_POSIX_SYSTEM",
+      "code": "PATH_POSIX_SYSTEM",
+      "severity": "P0",
+      "category": "paths",
+      "pattern": "(?:^|[\\s\"'`(=:])/(?:etc|usr|var|bin|sbin|root|home|opt|proc|sys)(?=[/\\\\\\s\"'`),;:]|$)",
+      "flags": "i",
+      "message": "Write to a POSIX system location outside the workspace"
+    },
+    {
+      "ruleId": "PATH_WINDOWS_SYSTEM",
+      "code": "PATH_WINDOWS_SYSTEM",
+      "severity": "P0",
+      "category": "paths",
+      "pattern": "\\b[A-Za-z]:[/\\\\]{1,2}(?:Windows|Program Files|ProgramData|Users[/\\\\][^\\s\\\\]+[/\\\\]AppData)\\b",
+      "flags": "i",
+      "message": "Write to a Windows system location outside the workspace"
+    },
+    {
+      "ruleId": "PATH_HOME_WRITE",
+      "code": "PATH_HOME_WRITE",
+      "severity": "P0",
+      "category": "paths",
+      "pattern": "(?:~|\\$HOME|\\$\\{HOME\\}|%USERPROFILE%)[/\\\\]",
+      "flags": "i",
+      "message": "Write to the operator home directory outside the workspace"
+    },
+    {
+      "ruleId": "PATH_UNC_SHARE",
+      "code": "PATH_UNC_SHARE",
+      "severity": "P0",
+      "category": "paths",
+      "pattern": "\\\\\\\\[A-Za-z0-9._-]+\\\\[A-Za-z0-9$._-]+",
+      "flags": "",
+      "message": "UNC network share path outside the workspace"
+    }
+  ]
+}

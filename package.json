@@ -12,7 +12,10 @@
     "build": "tsc",
     "start": "node dist/src/server.js",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:safety": "vitest run tests/tools/safety",
+    "test:clawscan": "vitest run tests/tools/clawscan",
+    "clawscan": "node tools/clawscan/index.mjs"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

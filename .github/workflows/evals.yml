@@ -1,0 +1,63 @@
+name: quant-ai Offline /v1 Evals
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'evals/**'
+      - 'src/**'
+      - 'tools/clawscan/**'
+      - '.github/workflows/evals.yml'
+  pull_request:
+    paths:
+      - 'evals/**'
+      - 'src/**'
+      - 'tools/clawscan/**'
+      - '.github/workflows/evals.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  offline-v1-evals:
+    runs-on: ubuntu-latest
+    env:
+      QUANT_STUB_PORT: '8787'
+      QUANT_V1_BASE_URL: 'http://127.0.0.1:8787/v1'
+      QUANT_EVAL_TOKEN: 'quant-eval-ci-token'
+      PROMPTFOO_PASS_RATE_THRESHOLD: '100'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Run replay stub contract tests
+        run: node --test evals/promptfoo/stub/server.test.mjs
+
+      - name: Start offline /v1 replay stub and run Promptfoo
+        run: |
+          node evals/promptfoo/stub/server.mjs --port "$QUANT_STUB_PORT" &
+          STUB_PID=$!
+          trap 'kill "$STUB_PID" 2>/dev/null || true' EXIT
+
+          for i in $(seq 1 20); do
+            if curl -fsS "http://127.0.0.1:${QUANT_STUB_PORT}/v1/health" >/dev/null; then
+              break
+            fi
+            sleep 0.5
+          done
+
+          npx --yes promptfoo@0.112.0 eval \
+            -c evals/promptfoo/promptfooconfig.yaml \
+            --no-progress-bar \
+            --output promptfoo-report.json
+
+      - name: Upload eval report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: quant-ai-v1-eval-report
+          path: promptfoo-report.json
+          if-no-files-found: ignore

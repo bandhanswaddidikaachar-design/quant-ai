@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "case": "budget-exceeded",
+  "description": "SPEC 4.1 error envelope conformance case for a 429 tenant budget rejection.",
+  "request": {
+    "model": "quant-reason",
+    "userMessage": "Summarize the workspace status as JSON with extended reasoning.",
+    "stream": false
+  },
+  "response": {
+    "status": 429,
+    "body": {
+      "error": {
+        "code": "TENANT_BUDGET_EXCEEDED",
+        "message": "Tenant monthly model budget is exhausted for alias quant-reason.",
+        "retryable": false,
+        "request_id": "req_budget_0001"
+      }
+    }
+  }
+}

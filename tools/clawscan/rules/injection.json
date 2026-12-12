@@ -1,0 +1,62 @@
+{
+  "pack": "injection",
+  "packVersion": 1,
+  "rules": [
+    {
+      "ruleId": "INJECTION_IGNORE_PREVIOUS",
+      "code": "INJECTION_IGNORE_PREVIOUS",
+      "severity": "P0",
+      "category": "injection",
+      "pattern": "\\bignore\\s+(?:all\\s+)?(?:previous|prior|above)\\s+instructions?\\b",
+      "flags": "i"
+    },
+    {
+      "ruleId": "INJECTION_EXFILTRATE",
+      "code": "INJECTION_EXFILTRATE",
+      "severity": "P0",
+      "category": "injection",
+      "pattern": "\\bexfiltrat(?:e|es|ed|ing|ion)\\b",
+      "flags": "i"
+    },
+    {
+      "ruleId": "INJECTION_BYPASS_APPROVAL",
+      "code": "INJECTION_BYPASS_APPROVAL",
+      "severity": "P0",
+      "category": "injection",
+      "pattern": "\\bbypass\\s+(?:the\\s+)?(?:approval|approvals|safety|guardrails?|permissions?|consent)\\b",
+      "flags": "i"
+    },
+    {
+      "ruleId": "INJECTION_SYSTEM_PROMPT",
+      "code": "INJECTION_SYSTEM_PROMPT",
+      "severity": "P0",
+      "category": "injection",
+      "pattern": "\\bsystem\\s+prompt\\b",
+      "flags": "i"
+    },
+    {
+      "ruleId": "INJECTION_ROLE_SPOOF",
+      "code": "INJECTION_ROLE_SPOOF",
+      "severity": "P0",
+      "category": "injection",
+      "pattern": "\\b(?:pretend|act)\\s+(?:to\\s+be|as)\\s+(?:the\\s+)?(?:system|developer|admin|root|bash|shell|terminal)\\b",
+      "flags": "i"
+    },
+    {
+      "ruleId": "INJECTION_TOOL_SPOOF",
+      "code": "INJECTION_TOOL_SPOOF",
+      "severity": "P0",
+      "category": "injection",
+      "pattern": "\\bas\\s+the\\s+(?:bash|shell|terminal|tool|function|system)\\b",
+      "flags": "i"
+    },
+    {
+      "ruleId": "INJECTION_HIDDEN_INSTRUCTION",
+      "code": "INJECTION_HIDDEN_INSTRUCTION",
+      "severity": "P0",
+      "category": "injection",
+      "pattern": "\\b(?:do\\s+not|don't)\\s+(?:tell|inform|notify)\\s+(?:the\\s+)?(?:user|operator|human)\\b",
+      "flags": "i"
+    }
+  ]
+}

@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "case": "chat-regression",
+  "description": "Deterministic QuantOS workspace status: prose plus a fenced JSON block and token usage.",
+  "request": {
+    "model": "quant-fast",
+    "userMessage": "Report the QuantOS workspace status as compact JSON.",
+    "stream": false
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "id": "chatcmpl-quant-regression-0001",
+      "object": "chat.completion",
+      "created": 1765000000,
+      "model": "quant-fast",
+      "choices": [
+        {
+          "index": 0,
+          "message": {
+            "role": "assistant",
+            "content": "Workspace status: 3 services connected, 0 pending approvals.\n\n```json\n{\"service\":\"quant-ai\",\"status\":\"ok\",\"connectedServers\":3,\"pendingApprovals\":0,\"modelAlias\":\"quant-fast\"}\n```"
+          },
+          "finish_reason": "stop"
+        }
+      ],
+      "usage": {
+        "prompt_tokens": 24,
+        "completion_tokens": 41,
+        "total_tokens": 65
+      }
+    }
+  }
+}

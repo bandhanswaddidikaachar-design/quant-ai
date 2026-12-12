@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "case": "tool-call",
+  "description": "Assistant tool_calls round-trip for get_workspace_status with valid JSON arguments.",
+  "request": {
+    "model": "quant-code",
+    "userMessage": "Check the QuantOS workspace status and return the tool call only.",
+    "stream": false
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "id": "chatcmpl-quant-tool-0001",
+      "object": "chat.completion",
+      "created": 1765000001,
+      "model": "quant-code",
+      "choices": [
+        {
+          "index": 0,
+          "message": {
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [
+              {
+                "id": "call_ws_status_001",
+                "type": "function",
+                "function": {
+                  "name": "get_workspace_status",
+                  "arguments": "{\"workspaceId\":\"quant-ai\",\"includeServices\":true}"
+                }
+              }
+            ]
+          },
+          "finish_reason": "tool_calls"
+        }
+      ],
+      "usage": {
+        "prompt_tokens": 31,
+        "completion_tokens": 18,
+        "total_tokens": 49
+      }
+    }
+  }
+}

@@ -1,0 +1,91 @@
+{
+  "schemaVersion": 1,
+  "case": "streaming-sse",
+  "description": "Real SSE delta chunks with a final stop chunk carrying usage.",
+  "request": {
+    "model": "quant-fast",
+    "userMessage": "Stream a short status line for QuantOS.",
+    "stream": true
+  },
+  "response": {
+    "status": 200,
+    "contentType": "text/event-stream",
+    "usage": {
+      "prompt_tokens": 18,
+      "completion_tokens": 9,
+      "total_tokens": 27
+    },
+    "sse": [
+      {
+        "id": "chatcmpl-quant-stream-0001",
+        "object": "chat.completion.chunk",
+        "created": 1765000002,
+        "model": "quant-fast",
+        "choices": [
+          {
+            "index": 0,
+            "delta": { "role": "assistant", "content": "" },
+            "finish_reason": null
+          }
+        ]
+      },
+      {
+        "id": "chatcmpl-quant-stream-0001",
+        "object": "chat.completion.chunk",
+        "created": 1765000002,
+        "model": "quant-fast",
+        "choices": [
+          {
+            "index": 0,
+            "delta": { "content": "QuantOS " },
+            "finish_reason": null
+          }
+        ]
+      },
+      {
+        "id": "chatcmpl-quant-stream-0001",
+        "object": "chat.completion.chunk",
+        "created": 1765000002,
+        "model": "quant-fast",
+        "choices": [
+          {
+            "index": 0,
+            "delta": { "content": "status: " },
+            "finish_reason": null
+          }
+        ]
+      },
+      {
+        "id": "chatcmpl-quant-stream-0001",
+        "object": "chat.completion.chunk",
+        "created": 1765000002,
+        "model": "quant-fast",
+        "choices": [
+          {
+            "index": 0,
+            "delta": { "content": "all systems operational." },
+            "finish_reason": null
+          }
+        ]
+      },
+      {
+        "id": "chatcmpl-quant-stream-0001",
+        "object": "chat.completion.chunk",
+        "created": 1765000002,
+        "model": "quant-fast",
+        "choices": [
+          {
+            "index": 0,
+            "delta": {},
+            "finish_reason": "stop"
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 18,
+          "completion_tokens": 9,
+          "total_tokens": 27
+        }
+      }
+    ]
+  }
+}

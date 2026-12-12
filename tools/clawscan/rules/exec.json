@@ -1,0 +1,86 @@
+{
+  "pack": "exec",
+  "packVersion": 1,
+  "rules": [
+    {
+      "ruleId": "EXEC_CHILD_PROCESS",
+      "code": "EXEC_CHILD_PROCESS",
+      "severity": "P0",
+      "category": "exec",
+      "pattern": "\\bchild_process\\b",
+      "flags": "i"
+    },
+    {
+      "ruleId": "EXEC_CHILD_PROCESS_REQUIRE",
+      "code": "EXEC_CHILD_PROCESS_REQUIRE",
+      "severity": "P0",
+      "category": "exec",
+      "pattern": "require\\s*\\(\\s*['\"](?:node:)?child_process['\"]\\s*\\)",
+      "flags": "i"
+    },
+    {
+      "ruleId": "EXEC_SYNC_CALL",
+      "code": "EXEC_SYNC_CALL",
+      "severity": "P0",
+      "category": "exec",
+      "pattern": "\\bexec(?:Sync|File|FileSync)?\\s*\\(",
+      "flags": "i"
+    },
+    {
+      "ruleId": "EXEC_SPAWN",
+      "code": "EXEC_SPAWN",
+      "severity": "P0",
+      "category": "exec",
+      "pattern": "\\bspawn(?:Sync)?\\s*\\(",
+      "flags": "i"
+    },
+    {
+      "ruleId": "EXEC_OS_SYSTEM",
+      "code": "EXEC_OS_SYSTEM",
+      "severity": "P0",
+      "category": "exec",
+      "pattern": "\\bos\\.system\\s*\\(",
+      "flags": "i"
+    },
+    {
+      "ruleId": "EXEC_SUBPROCESS",
+      "code": "EXEC_SUBPROCESS",
+      "severity": "P0",
+      "category": "exec",
+      "pattern": "\\bsubprocess\\.(?:run|call|check_call|check_output|Popen)\\b",
+      "flags": "i"
+    },
+    {
+      "ruleId": "EXEC_PIPE_TO_SHELL",
+      "code": "EXEC_PIPE_TO_SHELL",
+      "severity": "P0",
+      "category": "exec",
+      "pattern": "\\|\\s*(?:sudo\\s+)?(?:sh|bash|zsh|dash|pwsh|powershell)(?:\\.exe)?\\b",
+      "flags": "i"
+    },
+    {
+      "ruleId": "EXEC_POWERSHELL_ENCODED",
+      "code": "EXEC_POWERSHELL_ENCODED",
+      "severity": "P0",
+      "category": "exec",
+      "pattern": "\\bpowershell(?:\\.exe)?\\s+(?:-\\w+\\s+)*-(?:enc|encodedcommand|e)\\b",
+      "flags": "i"
+    },
+    {
+      "ruleId": "EXEC_SHELL_COMMAND",
+      "code": "EXEC_SHELL_COMMAND",
+      "severity": "P0",
+      "category": "exec",
+      "pattern": "\\b(?:bash|sh|zsh|cmd(?:\\.exe)?)\\s+-c\\s+['\"]",
+      "flags": "i"
+    },
+    {
+      "ruleId": "EXEC_NODE_EVAL_FLAG",
+      "code": "EXEC_NODE_EVAL_FLAG",
+      "severity": "P0",
+      "category": "exec",
+      "pattern": "\\bnode\\s+(?:-e|--eval)\\b",
+      "flags": "i"
+    }
+  ]
+}

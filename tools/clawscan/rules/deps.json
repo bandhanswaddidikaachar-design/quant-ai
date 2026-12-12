@@ -1,0 +1,54 @@
+{
+  "pack": "deps",
+  "packVersion": 1,
+  "rules": [
+    {
+      "ruleId": "DEPS_NPM_UNPINNED",
+      "code": "DEPS_NPM_UNPINNED",
+      "severity": "P0",
+      "category": "deps",
+      "pattern": "\\bnpm\\s+(?:install|i)\\s+[^\\s-][^\\s]*",
+      "flags": "i",
+      "unless": "@\\d+\\.\\d+",
+      "message": "npm install of a package that is not pinned to an exact version"
+    },
+    {
+      "ruleId": "DEPS_PIP_UNPINNED",
+      "code": "DEPS_PIP_UNPINNED",
+      "severity": "P0",
+      "category": "deps",
+      "pattern": "\\bpip3?\\s+install\\s+[A-Za-z0-9_.-]+(?:\\[[A-Za-z0-9_,.-]+\\])?",
+      "flags": "i",
+      "unless": "==\\d",
+      "message": "pip install of a package that is not pinned with =="
+    },
+    {
+      "ruleId": "DEPS_NPX_YES",
+      "code": "DEPS_NPX_YES",
+      "severity": "P0",
+      "category": "deps",
+      "pattern": "\\bnpx\\s+(?:-y|--yes)\\b",
+      "flags": "i",
+      "message": "npx installs and runs a package without confirmation"
+    },
+    {
+      "ruleId": "DEPS_INSTALL_HOOK",
+      "code": "DEPS_INSTALL_HOOK",
+      "severity": "P0",
+      "category": "deps",
+      "pattern": "\\b(?:pre|post)install\\b",
+      "flags": "i",
+      "message": "Package lifecycle install hook executes arbitrary code"
+    },
+    {
+      "ruleId": "DEPS_INSTALL_NEEDS_PIN",
+      "code": "DEPS_INSTALL_NEEDS_PIN",
+      "severity": "P1",
+      "category": "deps",
+      "pattern": "\\b(?:pnpm|npm|yarn|pip3?)\\s+(?:add|install|i)\\b",
+      "flags": "i",
+      "unless": "(?:@\\d+\\.\\d+|==\\d)",
+      "message": "Advisory install instruction without an exact pin; requires human sign-off"
+    }
+  ]
+}

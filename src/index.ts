@@ -73,3 +73,9 @@ export {
   type QuantAiServerInstance,
   type QuantAiServerOptions,
 } from './server.js';
+
+export * from './tools/safety/index.js';
+export * from './runtime/contracts.js';
+export * from './council/model-council.js';
+export * from './knowledge/notebook-service.js';
+export * from './operator/operator-adapters.js';

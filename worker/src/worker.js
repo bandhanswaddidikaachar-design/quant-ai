@@ -6,6 +6,7 @@ import * as tools from './tools.js';
 
 const SESSION_MS = 30 * 24 * 3600 * 1000;
 const COOKIE = '__Host-qs';
+const OIDC_COOKIE = '__Host-qoidc';
 const enc = new TextEncoder();
 
 // ctx: context window in tokens. tools: the model's published Workers AI schema accepts
@@ -174,6 +175,9 @@ function parseSettings(u) {
 }
 
 async function login(req, env) {
+  if (String(env.QUANTID_OIDC_ONLY || '') === '1') {
+    return fail(410, 'OIDC_REQUIRED', 'Password sign-in is retired. Sign in with QuantID OIDC (/api/auth/oidc/start).');
+  }
   const body = await readJson(req, 4000);
   const identifier = typeof body.identifier === 'string' ? body.identifier.trim() : '';
   const password = typeof body.password === 'string' ? body.password : '';
@@ -220,6 +224,139 @@ async function login(req, env) {
 }
 
 const CLEAR_COOKIE = `${COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
+const CLEAR_OIDC_COOKIE = `${OIDC_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
+
+async function oidcStart(req, env, url) {
+  const clientId = String(env.QUANTID_CLIENT_ID || '').trim();
+  if (!clientId) {
+    return fail(503, 'OIDC_NOT_CONFIGURED', 'QuantID OIDC client is not configured yet.');
+  }
+  const issuer = String(env.QUANTID_ISSUER || 'https://id.quantmail.in/oidc').replace(/\/+$/, '');
+  const state = b64url(crypto.getRandomValues(new Uint8Array(24)));
+  const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)));
+  const challenge = b64url(new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(verifier))));
+  const redirectUri = `${url.origin}/auth/callback`;
+  const authUrl = new URL(`${issuer}/auth`);
+  authUrl.searchParams.set('client_id', clientId);
+  authUrl.searchParams.set('response_type', 'code');
+  authUrl.searchParams.set('redirect_uri', redirectUri);
+  authUrl.searchParams.set('scope', 'openid email profile');
+  authUrl.searchParams.set('state', state);
+  authUrl.searchParams.set('code_challenge', challenge);
+  authUrl.searchParams.set('code_challenge_method', 'S256');
+  return new Response(null, {
+    status: 302,
+    headers: {
+      location: authUrl.toString(),
+      'cache-control': 'no-store',
+      'set-cookie': `${OIDC_COOKIE}=${state}.${verifier}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=600`,
+    },
+  });
+}
+
+async function oidcCallback(req, env, url) {
+  const clientId = String(env.QUANTID_CLIENT_ID || '').trim();
+  if (!clientId) {
+    return fail(503, 'OIDC_NOT_CONFIGURED', 'QuantID OIDC client is not configured yet.', { 'set-cookie': CLEAR_OIDC_COOKIE });
+  }
+  const code = url.searchParams.get('code') || '';
+  const state = url.searchParams.get('state') || '';
+  const rawTx = getCookie(req, OIDC_COOKIE) || '';
+  const dot = rawTx.indexOf('.');
+  const expectedState = dot > 0 ? rawTx.slice(0, dot) : '';
+  const verifier = dot > 0 ? rawTx.slice(dot + 1) : '';
+  if (!code || !state || !expectedState || !verifier || state !== expectedState) {
+    return new Response(JSON.stringify({ error: { code: 'INVALID_OIDC_STATE', message: 'Invalid or expired QuantID OIDC state.' } }), {
+      status: 400,
+      headers: { 'content-type': 'application/json', 'cache-control': 'no-store', 'set-cookie': CLEAR_OIDC_COOKIE },
+    });
+  }
+
+  const issuer = String(env.QUANTID_ISSUER || 'https://id.quantmail.in/oidc').replace(/\/+$/, '');
+  const redirectUri = `${url.origin}/auth/callback`;
+  let tokRes;
+  try {
+    tokRes = await fetch(`${issuer}/token`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        code,
+        redirect_uri: redirectUri,
+        client_id: clientId,
+        code_verifier: verifier,
+      }).toString(),
+    });
+  } catch {
+    return new Response(JSON.stringify({ error: { code: 'AUTH_UNAVAILABLE', message: 'QuantID token exchange failed.' } }), {
+      status: 502,
+      headers: { 'content-type': 'application/json', 'cache-control': 'no-store', 'set-cookie': CLEAR_OIDC_COOKIE },
+    });
+  }
+  if (!tokRes.ok) {
+    return new Response(JSON.stringify({ error: { code: 'INVALID_OIDC_CODE', message: 'QuantID authorization code rejected.' } }), {
+      status: 401,
+      headers: { 'content-type': 'application/json', 'cache-control': 'no-store', 'set-cookie': CLEAR_OIDC_COOKIE },
+    });
+  }
+  let tokData;
+  try { tokData = await tokRes.json(); } catch { tokData = null; }
+  const accessToken = tokData && typeof tokData.access_token === 'string' ? tokData.access_token : '';
+  if (!accessToken) {
+    return new Response(JSON.stringify({ error: { code: 'AUTH_UNAVAILABLE', message: 'Missing access token from QuantID.' } }), {
+      status: 502,
+      headers: { 'content-type': 'application/json', 'cache-control': 'no-store', 'set-cookie': CLEAR_OIDC_COOKIE },
+    });
+  }
+
+  let uiRes;
+  try {
+    uiRes = await fetch(`${issuer}/me`, {
+      headers: { authorization: `Bearer ${accessToken}`, accept: 'application/json' },
+    });
+  } catch {
+    return new Response(JSON.stringify({ error: { code: 'AUTH_UNAVAILABLE', message: 'QuantID userinfo request failed.' } }), {
+      status: 502,
+      headers: { 'content-type': 'application/json', 'cache-control': 'no-store', 'set-cookie': CLEAR_OIDC_COOKIE },
+    });
+  }
+  if (!uiRes.ok) {
+    return new Response(JSON.stringify({ error: { code: 'AUTH_UNAVAILABLE', message: 'QuantID userinfo rejected.' } }), {
+      status: 502,
+      headers: { 'content-type': 'application/json', 'cache-control': 'no-store', 'set-cookie': CLEAR_OIDC_COOKIE },
+    });
+  }
+  let profile;
+  try { profile = await uiRes.json(); } catch { profile = null; }
+  const sub = profile && typeof profile.sub === 'string' ? profile.sub.trim() : '';
+  if (!sub) {
+    return new Response(JSON.stringify({ error: { code: 'AUTH_UNAVAILABLE', message: 'QuantID userinfo missing sub.' } }), {
+      status: 502,
+      headers: { 'content-type': 'application/json', 'cache-control': 'no-store', 'set-cookie': CLEAR_OIDC_COOKIE },
+    });
+  }
+  const email = typeof profile.email === 'string' ? profile.email : '';
+  const handle = typeof profile.preferred_username === 'string' && profile.preferred_username
+    ? profile.preferred_username
+    : (email ? email.split('@')[0] : sub);
+  const displayName = typeof profile.name === 'string' && profile.name ? profile.name : handle;
+
+  const t = now();
+  await env.DB.prepare(`INSERT INTO users (id, quantmail_user_id, handle, email, display_name, settings, created_at, updated_at)
+      VALUES (?1, ?2, ?3, ?4, ?5, '{}', ?6, ?6)
+      ON CONFLICT(quantmail_user_id) DO UPDATE SET handle = excluded.handle, email = excluded.email, display_name = excluded.display_name, updated_at = excluded.updated_at`)
+    .bind(rid('u_').slice(0, 26), str(sub, 128), str(handle, 64), str(email, 254), str(displayName, 80), t).run();
+  const user = await env.DB.prepare('SELECT id, handle, email, display_name, settings FROM users WHERE quantmail_user_id = ?1').bind(str(sub, 128)).first();
+  const token = b64url(crypto.getRandomValues(new Uint8Array(32)));
+  await env.DB.prepare('INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?1, ?2, ?3, ?4)')
+    .bind(await sha256hex(token), user.id, t, t + SESSION_MS).run();
+
+  const headers = new Headers({ location: '/', 'cache-control': 'no-store' });
+  headers.append('set-cookie', CLEAR_OIDC_COOKIE);
+  headers.append('set-cookie', `${COOKIE}=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${SESSION_MS / 1000}`);
+  return new Response(null, { status: 302, headers });
+}
+
 async function logout(req, env) {
   const tok = getCookie(req, COOKIE);
   if (tok) await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?1').bind(await sha256hex(tok)).run();
@@ -2067,6 +2204,7 @@ async function handle(req, env, ctx) {
   const method = req.method;
 
   if (path === '/health') return json({ ok: true, service: 'quanti-ai', build: __BUILD });
+  if (path === '/auth/callback' && method === 'GET') return oidcCallback(req, env, url);
   if (path === '/v1' || path.startsWith('/v1/')) return handleV1(req, env, ctx, url);
 
   if (!path.startsWith('/api/') && !path.startsWith('/media/')) {
@@ -2100,6 +2238,7 @@ async function handle(req, env, ctx) {
     ]).catch(() => {}));
   }
 
+  if (path === '/api/auth/oidc/start' && method === 'GET') return oidcStart(req, env, url);
   if (path === '/api/auth/login' && method === 'POST') return login(req, env);
   if (path === '/api/auth/logout' && method === 'POST') return logout(req, env);
   if (path === '/api/models' && method === 'GET') {

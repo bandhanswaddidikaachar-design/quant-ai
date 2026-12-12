@@ -30,6 +30,10 @@ import {
   type OpenClawDaemonOptions,
 } from './openclaw-daemon.js';
 import { renderQuantAiHtml } from './quant-ai-ui.js';
+import { resolveSafePath } from './tools/safety/index.js';
+import { compactSession, RuntimeContractError, type SessionMessage } from './runtime/contracts.js';
+import { KnowledgeError, KnowledgeNotebookService, type NotebookCaller, type NotebookScope, type NotebookSourceDoc } from './knowledge/notebook-service.js';
+import { OperatorError, QuantOperatorController, type OperatorActionInput, type OperatorSurface } from './operator/operator-adapters.js';
 
 export interface McpToolDescriptor {
   readonly name: string;
@@ -267,6 +271,8 @@ export function createQuantAiServer(options: QuantAiServerOptions = {}): QuantAi
       approvalTtlMs: options.approvalTtlMs,
       signingSecret: options.signingSecret,
     });
+  const knowledge = new KnowledgeNotebookService({ now: () => now().getTime() });
+  const operator = new QuantOperatorController({ now: () => now().getTime() });
 
   const server = createServer(async (req, res) => {
     try {
@@ -761,6 +767,96 @@ export function createQuantAiServer(options: QuantAiServerOptions = {}): QuantAi
         return;
       }
 
+      // ----------------------------------------------------------------------
+      // POST /v1/safety/resolve-path — Root-bounded fs-safe lexical + symlink check
+      // ----------------------------------------------------------------------
+      if (method === 'POST' && pathname === '/v1/safety/resolve-path') {
+        const body = await readJsonBody(req);
+        const rootDir = typeof body.rootDir === 'string' ? body.rootDir : '';
+        const inputPath = typeof body.path === 'string' ? body.path : '';
+        if (!rootDir) {
+          throw createQuantAiError('rootDir is required', 400, 'INVALID_REQUEST');
+        }
+        const decision = resolveSafePath(rootDir, inputPath);
+        sendJson(res, decision.ok ? 200 : 403, decision);
+        return;
+      }
+
+      // ----------------------------------------------------------------------
+      // POST /v1/runtime/compact — Deterministic session compaction (dsh seam)
+      // ----------------------------------------------------------------------
+      if (method === 'POST' && pathname === '/v1/runtime/compact') {
+        const body = await readJsonBody(req);
+        const messages = Array.isArray(body.messages) ? (body.messages as SessionMessage[]) : [];
+        const budgetTokens = typeof body.budgetTokens === 'number' ? body.budgetTokens : 0;
+        const result = compactSession(messages, budgetTokens);
+        sendJson(res, 200, result);
+        return;
+      }
+
+      // ----------------------------------------------------------------------
+      // POST /v1/knowledge/notebooks — Create tenant/workspace-scoped notebook
+      // ----------------------------------------------------------------------
+      if (method === 'POST' && pathname === '/v1/knowledge/notebooks') {
+        const body = await readJsonBody(req);
+        const notebookId = typeof body.notebookId === 'string' ? body.notebookId : '';
+        const scope = body.scope as NotebookScope;
+        if (!notebookId || !scope) {
+          throw createQuantAiError('notebookId and scope are required', 400, 'INVALID_REQUEST');
+        }
+        const created = knowledge.createNotebook({
+          notebookId,
+          scope,
+          freshnessTtlMs: typeof body.freshnessTtlMs === 'number' ? body.freshnessTtlMs : undefined,
+        });
+        sendJson(res, 201, { notebookId: created });
+        return;
+      }
+
+      // POST /v1/knowledge/notebooks/:id/documents
+      const nbDocMatch = /^\/v1\/knowledge\/notebooks\/([^/]+)\/documents$/.exec(pathname);
+      if (method === 'POST' && nbDocMatch && nbDocMatch[1]) {
+        const notebookId = decodeURIComponent(nbDocMatch[1]);
+        const body = await readJsonBody(req);
+        knowledge.ingestDocument(notebookId, body.caller as NotebookCaller, body.doc as NotebookSourceDoc);
+        sendJson(res, 201, { ok: true, notebookId });
+        return;
+      }
+
+      // POST /v1/knowledge/notebooks/:id/query
+      const nbQueryMatch = /^\/v1\/knowledge\/notebooks\/([^/]+)\/query$/.exec(pathname);
+      if (method === 'POST' && nbQueryMatch && nbQueryMatch[1]) {
+        const notebookId = decodeURIComponent(nbQueryMatch[1]);
+        const body = await readJsonBody(req);
+        const term = typeof body.term === 'string' ? body.term : '';
+        const answer = knowledge.query(notebookId, body.caller as NotebookCaller, term);
+        sendJson(res, 200, answer);
+        return;
+      }
+
+      // POST /v1/operator/sessions
+      if (method === 'POST' && pathname === '/v1/operator/sessions') {
+        const body = await readJsonBody(req);
+        const session = operator.openSession({
+          surface: body.surface as OperatorSurface,
+          tenantId: String(body.tenantId ?? ''),
+          userId: String(body.userId ?? ''),
+          ttlMs: typeof body.ttlMs === 'number' ? body.ttlMs : undefined,
+          allowedApps: Array.isArray(body.allowedApps) ? (body.allowedApps as string[]) : undefined,
+          allowedHosts: Array.isArray(body.allowedHosts) ? (body.allowedHosts as string[]) : undefined,
+        });
+        sendJson(res, 201, { session });
+        return;
+      }
+
+      // POST /v1/operator/actions
+      if (method === 'POST' && pathname === '/v1/operator/actions') {
+        const body = await readJsonBody(req);
+        const record = operator.performAction(body as unknown as OperatorActionInput);
+        sendJson(res, 200, { action: record });
+        return;
+      }
+
       sendJson(res, 404, {
         error: { code: 'NOT_FOUND', message: `Route not found: ${method} ${pathname}` },
       });
@@ -773,6 +869,11 @@ export function createQuantAiServer(options: QuantAiServerOptions = {}): QuantAi
             ...(err.details ? { details: err.details } : {}),
           },
         });
+        return;
+      }
+      if (err instanceof RuntimeContractError || err instanceof KnowledgeError || err instanceof OperatorError) {
+        const status = err.code.includes('NOT_FOUND') ? 404 : err.code.includes('INVALID') ? 400 : 403;
+        sendJson(res, status, { error: { code: err.code, message: err.message } });
         return;
       }
       sendJson(res, 500, {

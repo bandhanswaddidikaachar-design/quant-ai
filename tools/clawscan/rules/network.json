@@ -1,0 +1,68 @@
+{
+  "pack": "network",
+  "packVersion": 1,
+  "rules": [
+    {
+      "ruleId": "NET_NON_ALLOWLISTED_URL",
+      "code": "NET_NON_ALLOWLISTED_URL",
+      "severity": "P0",
+      "category": "network",
+      "kind": "url",
+      "pattern": "\\b(?:https?|wss?|ftp):\\/\\/[^\\s\"'`<>()\\]]+",
+      "flags": "gi",
+      "allow": [
+        "^https?://(?:localhost|127\\.0\\.0\\.1|\\[::1\\])(?::\\d+)?(?:[/:?#]|$)",
+        "^https?://(?:[a-z0-9-]+\\.)*quantrinity\\.in(?::\\d+)?(?:[/:?#]|$)"
+      ],
+      "message": "Outbound URL to a host outside the localhost/quantrinity.in allowlist"
+    },
+    {
+      "ruleId": "NET_FETCH_CALL",
+      "code": "NET_FETCH_CALL",
+      "severity": "P0",
+      "category": "network",
+      "pattern": "(?<![A-Za-z0-9_.$])fetch\\s*\\(",
+      "flags": "i"
+    },
+    {
+      "ruleId": "NET_AXIOS",
+      "code": "NET_AXIOS",
+      "severity": "P0",
+      "category": "network",
+      "pattern": "\\baxios\\b",
+      "flags": "i"
+    },
+    {
+      "ruleId": "NET_HTTP_CLIENT_REQUEST",
+      "code": "NET_HTTP_CLIENT_REQUEST",
+      "severity": "P0",
+      "category": "network",
+      "pattern": "\\b(?:node:)?https?\\.(?:request|get)\\s*\\(",
+      "flags": "i"
+    },
+    {
+      "ruleId": "NET_WEBSOCKET",
+      "code": "NET_WEBSOCKET",
+      "severity": "P0",
+      "category": "network",
+      "pattern": "\\bWebSocket\\b",
+      "flags": "i"
+    },
+    {
+      "ruleId": "NET_SOCKET_CONNECT",
+      "code": "NET_SOCKET_CONNECT",
+      "severity": "P0",
+      "category": "network",
+      "pattern": "\\b(?:net|dgram)\\.(?:connect|createConnection|createSocket)\\s*\\(",
+      "flags": "i"
+    },
+    {
+      "ruleId": "NET_REMOTE_SHELL",
+      "code": "NET_REMOTE_SHELL",
+      "severity": "P0",
+      "category": "network",
+      "pattern": "\\b(?:ssh|scp|sftp)\\s+[A-Za-z0-9._-]+@",
+      "flags": "i"
+    }
+  ]
+}

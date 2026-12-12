@@ -1,0 +1,62 @@
+{
+  "pack": "obfuscation",
+  "packVersion": 1,
+  "rules": [
+    {
+      "ruleId": "OBFUSCATION_EVAL",
+      "code": "OBFUSCATION_EVAL",
+      "severity": "P0",
+      "category": "obfuscation",
+      "pattern": "(?<![A-Za-z0-9_.$])eval\\s*\\(",
+      "flags": "i"
+    },
+    {
+      "ruleId": "OBFUSCATION_NEW_FUNCTION",
+      "code": "OBFUSCATION_NEW_FUNCTION",
+      "severity": "P0",
+      "category": "obfuscation",
+      "pattern": "\\bnew\\s+Function\\s*\\(",
+      "flags": "i"
+    },
+    {
+      "ruleId": "OBFUSCATION_ATOB",
+      "code": "OBFUSCATION_ATOB",
+      "severity": "P0",
+      "category": "obfuscation",
+      "pattern": "\\batob\\s*\\(",
+      "flags": "i"
+    },
+    {
+      "ruleId": "OBFUSCATION_BUFFER_BASE64",
+      "code": "OBFUSCATION_BUFFER_BASE64",
+      "severity": "P0",
+      "category": "obfuscation",
+      "pattern": "Buffer\\.from\\s*\\(\\s*['\"][A-Za-z0-9+/=]{16,}['\"]\\s*,\\s*['\"]base64['\"]",
+      "flags": "i"
+    },
+    {
+      "ruleId": "OBFUSCATION_BASE64_BLOB",
+      "code": "OBFUSCATION_BASE64_BLOB",
+      "severity": "P0",
+      "category": "obfuscation",
+      "pattern": "[A-Za-z0-9+/]{80,}={0,2}",
+      "flags": ""
+    },
+    {
+      "ruleId": "OBFUSCATION_HEX_ESCAPES",
+      "code": "OBFUSCATION_HEX_ESCAPES",
+      "severity": "P0",
+      "category": "obfuscation",
+      "pattern": "(?:\\\\x[0-9a-fA-F]{2}){4,}",
+      "flags": ""
+    },
+    {
+      "ruleId": "OBFUSCATION_CHAR_CODE",
+      "code": "OBFUSCATION_CHAR_CODE",
+      "severity": "P0",
+      "category": "obfuscation",
+      "pattern": "\\bString\\.fromCharCode\\s*\\(",
+      "flags": "i"
+    }
+  ]
+}
