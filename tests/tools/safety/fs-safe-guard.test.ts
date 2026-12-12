@@ -7,7 +7,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
@@ -92,30 +92,34 @@ describe('resolveSafePath — real filesystem containment', () => {
 });
 
 describe('resolveSafePath — symlink / junction escape logic', () => {
-  function symlinkStub(outsideTarget: string, isSymlink: boolean): FsOps {
-    const root = 'C:\\root';
-    const link = 'C:\\root\\link';
+  function symlinkStub(outsideTarget: string, isSymlink: boolean): { root: string; fsOps: FsOps } {
+    const root = resolve(join(tmpdir(), 'quant-fs-safe-root'));
+    const link = join(root, 'link');
     return {
-      realpathSync: vi.fn((path: string) => {
-        if (path === root) {
-          return root;
-        }
-        if (path === link) {
-          return outsideTarget;
-        }
-        return path;
-      }),
-      existsSync: vi.fn((path: string) => path === link),
-      lstatSync: vi.fn((path: string) => ({
-        isSymbolicLink: () => path === link && isSymlink,
-        isDirectory: () => true,
-      })),
+      root,
+      fsOps: {
+        realpathSync: vi.fn((p: string) => {
+          if (p === root) {
+            return root;
+          }
+          if (p === link) {
+            return outsideTarget;
+          }
+          return p;
+        }),
+        existsSync: vi.fn((p: string) => p === link),
+        lstatSync: vi.fn((p: string) => ({
+          isSymbolicLink: () => p === link && isSymlink,
+          isDirectory: () => true,
+        })),
+      },
     };
   }
 
   it('rejects a symlink resolving outside the root as SYMLINK_ESCAPE', () => {
-    const fsOps = symlinkStub('C:\\Users\\Public\\evil', true);
-    const decision = resolveSafePath('C:\\root', 'link/evil.txt', { fsOps });
+    const outside = resolve(join(tmpdir(), 'quant-fs-safe-outside', 'evil'));
+    const { root, fsOps } = symlinkStub(outside, true);
+    const decision = resolveSafePath(root, 'link/evil.txt', { fsOps });
 
     expect(decision.ok).toBe(false);
     if (!decision.ok) {
@@ -124,8 +128,9 @@ describe('resolveSafePath — symlink / junction escape logic', () => {
   });
 
   it('does not treat a case-insensitive sibling prefix as inside the root', () => {
-    const fsOps = symlinkStub('C:\\Root2\\evil', true);
-    const decision = resolveSafePath('C:\\root', 'link/evil.txt', { fsOps });
+    const sibling = resolve(join(tmpdir(), 'quant-fs-safe-root2', 'evil'));
+    const { root, fsOps } = symlinkStub(sibling, true);
+    const decision = resolveSafePath(root, 'link/evil.txt', { fsOps });
 
     expect(decision.ok).toBe(false);
     if (!decision.ok) {
@@ -134,8 +139,9 @@ describe('resolveSafePath — symlink / junction escape logic', () => {
   });
 
   it('rejects a non-symlink ancestor canonicalized outside the root as OUTSIDE_ROOT', () => {
-    const fsOps = symlinkStub('C:\\Root2\\evil', false);
-    const decision = resolveSafePath('C:\\root', 'link/evil.txt', { fsOps });
+    const sibling = resolve(join(tmpdir(), 'quant-fs-safe-root2', 'evil'));
+    const { root, fsOps } = symlinkStub(sibling, false);
+    const decision = resolveSafePath(root, 'link/evil.txt', { fsOps });
 
     expect(decision.ok).toBe(false);
     if (!decision.ok) {
@@ -144,6 +150,7 @@ describe('resolveSafePath — symlink / junction escape logic', () => {
   });
 
   it('rejects a dangling symlink before any write can follow it', () => {
+    const root = resolve(join(tmpdir(), 'quant-fs-safe-root'));
     const fsOps: FsOps = {
       existsSync: () => false,
       lstatSync: (target) => ({
@@ -151,12 +158,12 @@ describe('resolveSafePath — symlink / junction escape logic', () => {
         isDirectory: () => false,
       }),
       realpathSync: (target) => {
-        if (target === 'C:\\root') return 'C:\\root';
+        if (target === root) return root;
         throw new Error('ENOENT');
       },
     };
 
-    const decision = resolveSafePath('C:\\root', 'dangling/out.txt', { fsOps });
+    const decision = resolveSafePath(root, 'dangling/out.txt', { fsOps });
     expect(decision.ok).toBe(false);
     if (!decision.ok) {
       expect(decision.code).toBe('SYMLINK_ESCAPE');
