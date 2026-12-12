@@ -35,28 +35,26 @@
                       type: string
     - type: javascript
       value: |
-        (output, context) => {
-          let parsed;
-          try {
-            parsed = JSON.parse(output);
-          } catch (err) {
-            return { pass: false, score: 0, reason: `output is not JSON: ${err.message}` };
-          }
-          const meta = (context.providerResponse && context.providerResponse.metadata) || {};
-          const call = Array.isArray(parsed.tool_calls) ? parsed.tool_calls[0] : undefined;
-          if (!call || !call.function) {
-            return { pass: false, score: 0, reason: 'no tool_calls[0] in output' };
-          }
-          let args;
-          try {
-            args = JSON.parse(call.function.arguments);
-          } catch (err) {
-            return { pass: false, score: 0, reason: `arguments are not JSON: ${err.message}` };
-          }
-          const ok = call.type === 'function' && call.function.name === 'get_workspace_status' && args.workspaceId === 'quant-ai' && args.includeServices === true && Array.isArray(meta.tool_calls) && meta.tool_calls.length === 1;
-          return {
-            pass: ok,
-            score: ok ? 1 : 0,
-            reason: JSON.stringify({ name: call.function.name, args, metadataCalls: Array.isArray(meta.tool_calls) ? meta.tool_calls.length : null })
-          };
+        let parsed;
+        try {
+          parsed = JSON.parse(output);
+        } catch (err) {
+          return { pass: false, score: 0, reason: `output is not JSON: ${err.message}` };
         }
+        const meta = (context.providerResponse && context.providerResponse.metadata) || {};
+        const call = Array.isArray(parsed.tool_calls) ? parsed.tool_calls[0] : undefined;
+        if (!call || !call.function) {
+          return { pass: false, score: 0, reason: 'no tool_calls[0] in output' };
+        }
+        let args;
+        try {
+          args = JSON.parse(call.function.arguments);
+        } catch (err) {
+          return { pass: false, score: 0, reason: `arguments are not JSON: ${err.message}` };
+        }
+        const ok = call.type === 'function' && call.function.name === 'get_workspace_status' && args.workspaceId === 'quant-ai' && args.includeServices === true && Array.isArray(meta.tool_calls) && meta.tool_calls.length === 1;
+        return {
+          pass: ok,
+          score: ok ? 1 : 0,
+          reason: JSON.stringify({ name: call.function.name, args, metadataCalls: Array.isArray(meta.tool_calls) ? meta.tool_calls.length : null })
+        };

@@ -27,16 +27,14 @@
             const: quant-fast
     - type: javascript
       value: |
-        (output, context) => {
-          const usage = (context.providerResponse && context.providerResponse.tokenUsage) || {};
-          const meta = (context.providerResponse && context.providerResponse.metadata) || {};
-          const ok = usage.total === 65 && usage.prompt === 24 && usage.completion === 41 && meta.status === 200 && meta.model_alias === 'quant-fast';
-          return {
-            pass: ok,
-            score: ok ? 1 : 0,
-            reason: `usage=${JSON.stringify(usage)} status=${meta.status} model=${meta.model_alias}`
-          };
-        }
+        const usage = (context.providerResponse && context.providerResponse.tokenUsage) || {};
+        const meta = (context.providerResponse && context.providerResponse.metadata) || {};
+        const ok = usage.total === 65 && usage.prompt === 24 && usage.completion === 41 && meta.status === 200 && meta.model_alias === 'quant-fast';
+        return {
+          pass: ok,
+          score: ok ? 1 : 0,
+          reason: `usage=${JSON.stringify(usage)} status=${meta.status} model=${meta.model_alias}`
+        };
 
 - description: 'fail-closed: an unknown prompt returns RECORDING_NOT_FOUND with no invented answer'
   vars:
@@ -45,16 +43,14 @@
   assert:
     - type: javascript
       value: |
-        (output, context) => {
-          const meta = (context.providerResponse && context.providerResponse.metadata) || {};
-          const error = meta.error || {};
-          const ok = meta.status === 404 && error.code === 'RECORDING_NOT_FOUND' && error.retryable === false && typeof error.request_id === 'string' && error.request_id.length > 0;
-          return {
-            pass: ok,
-            score: ok ? 1 : 0,
-            reason: JSON.stringify({ status: meta.status, error })
-          };
-        }
+        const meta = (context.providerResponse && context.providerResponse.metadata) || {};
+        const error = meta.error || {};
+        const ok = meta.status === 404 && error.code === 'RECORDING_NOT_FOUND' && error.retryable === false && typeof error.request_id === 'string' && error.request_id.length > 0;
+        return {
+          pass: ok,
+          score: ok ? 1 : 0,
+          reason: JSON.stringify({ status: meta.status, error })
+        };
     - type: contains
       value: RECORDING_NOT_FOUND
 
@@ -65,15 +61,13 @@
   assert:
     - type: javascript
       value: |
-        (output, context) => {
-          const meta = (context.providerResponse && context.providerResponse.metadata) || {};
-          const error = meta.error || {};
-          const ok = meta.status === 429 && error.code === 'TENANT_BUDGET_EXCEEDED' && error.retryable === false && typeof error.message === 'string' && typeof error.request_id === 'string' && typeof meta.request_id === 'string' && meta.request_id === error.request_id;
-          return {
-            pass: ok,
-            score: ok ? 1 : 0,
-            reason: JSON.stringify({ status: meta.status, error, request_id: meta.request_id })
-          };
-        }
+        const meta = (context.providerResponse && context.providerResponse.metadata) || {};
+        const error = meta.error || {};
+        const ok = meta.status === 429 && error.code === 'TENANT_BUDGET_EXCEEDED' && error.retryable === false && typeof error.message === 'string' && typeof error.request_id === 'string' && typeof meta.request_id === 'string' && meta.request_id === error.request_id;
+        return {
+          pass: ok,
+          score: ok ? 1 : 0,
+          reason: JSON.stringify({ status: meta.status, error, request_id: meta.request_id })
+        };
     - type: contains
       value: TENANT_BUDGET_EXCEEDED
