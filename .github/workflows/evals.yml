@@ -49,8 +49,10 @@ jobs:
             sleep 0.5
           done
 
-          npx --yes promptfoo@0.112.0 eval \
+          npx --yes promptfoo@0.127.0 eval \
             -c evals/promptfoo/promptfooconfig.yaml \
+            --no-cache \
+            --no-write \
             --no-progress-bar \
             --output promptfoo-report.json
 
