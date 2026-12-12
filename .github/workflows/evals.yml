@@ -18,14 +18,22 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: quant-ai-evals-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   offline-v1-evals:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     env:
+      CI: 'true'
       QUANT_STUB_PORT: '8787'
       QUANT_V1_BASE_URL: 'http://127.0.0.1:8787/v1'
       QUANT_EVAL_TOKEN: 'quant-eval-ci-token'
       PROMPTFOO_PASS_RATE_THRESHOLD: '100'
+      PROMPTFOO_DISABLE_TELEMETRY: '1'
+      PROMPTFOO_DISABLE_UPDATE: '1'
     steps:
       - uses: actions/checkout@v4
 
@@ -38,7 +46,7 @@ jobs:
 
       - name: Start offline /v1 replay stub and run Promptfoo
         run: |
-          node evals/promptfoo/stub/server.mjs --port "$QUANT_STUB_PORT" &
+          node evals/promptfoo/stub/server.mjs --port "$QUANT_STUB_PORT" > /tmp/quant-stub.log 2>&1 < /dev/null &
           STUB_PID=$!
           trap 'kill "$STUB_PID" 2>/dev/null || true' EXIT
 
@@ -49,12 +57,13 @@ jobs:
             sleep 0.5
           done
 
-          npx --yes promptfoo@0.127.0 eval \
+          timeout 240 npx --yes promptfoo@0.127.0 eval \
             -c evals/promptfoo/promptfooconfig.yaml \
             --no-cache \
             --no-write \
+            --no-table \
             --no-progress-bar \
-            --output promptfoo-report.json
+            --output promptfoo-report.json < /dev/null
 
       - name: Upload eval report
         if: always()
