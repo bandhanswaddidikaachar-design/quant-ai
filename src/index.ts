@@ -70,6 +70,7 @@ export {
   createQuantAiServer,
   QUANT_AI_MCP_TOOLS,
   type McpToolDescriptor,
+  type QuantAiMuseServices,
   type QuantAiServerInstance,
   type QuantAiServerOptions,
 } from './server.js';
@@ -79,3 +80,4 @@ export * from './runtime/contracts.js';
 export * from './council/model-council.js';
 export * from './knowledge/notebook-service.js';
 export * from './operator/operator-adapters.js';
+export * from './muse/index.js';

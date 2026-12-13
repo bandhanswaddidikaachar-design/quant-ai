@@ -1,0 +1,23 @@
+{
+  "expo": {
+    "name": "Quanti",
+    "slug": "quanti-mobile",
+    "scheme": "quanti",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#08080A",
+    "assetBundlePatterns": ["**/*"],
+    "ios": {
+      "bundleIdentifier": "in.quantrinity.quanti",
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "in.quantrinity.quanti"
+    },
+    "extra": {
+      "relayBaseUrl": "https://ai.quantrinity.in",
+      "quantIdIssuer": "https://id.quantmail.in/oidc"
+    }
+  }
+}

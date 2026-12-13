@@ -34,6 +34,18 @@ import { resolveSafePath } from './tools/safety/index.js';
 import { compactSession, RuntimeContractError, type SessionMessage } from './runtime/contracts.js';
 import { KnowledgeError, KnowledgeNotebookService, type NotebookCaller, type NotebookScope, type NotebookSourceDoc } from './knowledge/notebook-service.js';
 import { OperatorError, QuantOperatorController, type OperatorActionInput, type OperatorSurface } from './operator/operator-adapters.js';
+import { QuantiDeviceRelay } from './muse/device-relay.js';
+import { QuantiVoiceHub } from './muse/voice-session.js';
+import { QuantiPersonaMemoryStore } from './muse/persona-memory.js';
+import { QuantiGoalsAndFeed } from './muse/goals-feed.js';
+import { QuantOsBridge } from './muse/quantos-bridge.js';
+import {
+  handleMuseRoute,
+  mintMuseSessionToken,
+  museCorsHeaders,
+  type MintedMuseSessionToken,
+  type MuseRouteDeps,
+} from './muse/http-routes.js';
 
 export interface McpToolDescriptor {
   readonly name: string;
@@ -147,11 +159,22 @@ export interface QuantAiServerOptions {
   readonly daemonOptions?: OpenClawDaemonOptions;
 }
 
+export interface QuantAiMuseServices {
+  readonly deviceRelay: QuantiDeviceRelay;
+  readonly voiceHub: QuantiVoiceHub;
+  readonly personaMemory: QuantiPersonaMemoryStore;
+  readonly goalsFeed: QuantiGoalsAndFeed;
+  readonly quantOsBridge: QuantOsBridge;
+  /** Mints an HMAC-SHA256 signed agent-room session token for (tenantId, ownerId). */
+  issueMuseSessionToken(tenantId: string, ownerId: string): MintedMuseSessionToken;
+}
+
 export interface QuantAiServerInstance {
   readonly server: Server;
   readonly brain: HermesMemoryAndSkills;
   readonly daemon: OpenClawDaemon;
   readonly orchestrator: QuantyMcpOrchestrator;
+  readonly muse: QuantAiMuseServices;
   listen(port?: number, host?: string): Promise<{ port: number; host: string; url: string }>;
   close(): Promise<void>;
 }
@@ -273,6 +296,32 @@ export function createQuantAiServer(options: QuantAiServerOptions = {}): QuantAi
     });
   const knowledge = new KnowledgeNotebookService({ now: () => now().getTime() });
   const operator = new QuantOperatorController({ now: () => now().getTime() });
+
+  // ---------------------------------------------------------------------------
+  // Quanti Muse domain services (device relay, voice, persona, goals, QuantOS)
+  // ---------------------------------------------------------------------------
+  const deviceRelay = new QuantiDeviceRelay({
+    now,
+    ...(options.signingSecret !== undefined ? { signingSecret: options.signingSecret } : {}),
+    ...(options.approvalTtlMs !== undefined ? { approvalTtlMs: options.approvalTtlMs } : {}),
+  });
+  const voiceHub = new QuantiVoiceHub({ now });
+  const personaMemory = new QuantiPersonaMemoryStore(brain, { now });
+  const goalsFeed = new QuantiGoalsAndFeed(daemon, { now });
+  const quantOsBridge = new QuantOsBridge({
+    now,
+    ...(options.fetchImpl !== undefined ? { fetchImpl: options.fetchImpl } : {}),
+  });
+  const muse: QuantAiMuseServices = {
+    deviceRelay,
+    voiceHub,
+    personaMemory,
+    goalsFeed,
+    quantOsBridge,
+    issueMuseSessionToken: (tenantId, ownerId) => mintMuseSessionToken(tenantId, ownerId),
+  };
+  const museDeps: MuseRouteDeps = { ...muse, brain };
+  const museSseConnections = new Set<ServerResponse>();
 
   const server = createServer(async (req, res) => {
     try {
@@ -857,6 +906,24 @@ export function createQuantAiServer(options: QuantAiServerOptions = {}): QuantAi
         return;
       }
 
+      // ----------------------------------------------------------------------
+      // /v1/muse/* — Quanti Muse HTTP + SSE surface (delegated domain handler)
+      // ----------------------------------------------------------------------
+      if (pathname === '/v1/muse' || pathname.startsWith('/v1/muse/')) {
+        if (method === 'OPTIONS') {
+          res.writeHead(204, museCorsHeaders(req));
+          res.end();
+          return;
+        }
+        const handled = await handleMuseRoute(museDeps, req, res, {
+          method,
+          pathname,
+          url: parsedUrl,
+          sseConnections: museSseConnections,
+        });
+        if (handled) return;
+      }
+
       sendJson(res, 404, {
         error: { code: 'NOT_FOUND', message: `Route not found: ${method} ${pathname}` },
       });
@@ -890,6 +957,7 @@ export function createQuantAiServer(options: QuantAiServerOptions = {}): QuantAi
     brain,
     daemon,
     orchestrator,
+    muse,
     listen(port = Number(process.env.PORT ?? 4240), host = '127.0.0.1') {
       return new Promise((resolve, reject) => {
         server.once('error', reject);
@@ -907,12 +975,21 @@ export function createQuantAiServer(options: QuantAiServerOptions = {}): QuantAi
     },
     close() {
       daemon.stopLoop();
+      for (const sse of museSseConnections) {
+        try {
+          sse.end();
+        } catch {
+          // Already closed by the client.
+        }
+      }
+      museSseConnections.clear();
       return new Promise((resolve, reject) => {
         if (!server.listening) {
           resolve();
           return;
         }
         server.close((err) => (err ? reject(err) : resolve()));
+        server.closeAllConnections?.();
       });
     },
   };
