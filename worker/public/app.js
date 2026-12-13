@@ -1976,6 +1976,7 @@
     loadUsage();
     loadKeys();
     loadConns();
+    loadHands();
     loadMemory();
   }
   async function loadUsage() {
@@ -2174,6 +2175,205 @@
   cn.key.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); connectConn(); } });
   cn.auditBox.addEventListener('toggle', () => { if (cn.auditBox.open) loadConnAudit(); });
   E.settings.addEventListener('close', () => { cn.key.value = ''; });
+
+  // ---------- hands & devices (settings) ----------
+  const hd = {
+    agentName: $('stHandsAgentName'), voice: $('stHandsVoice'), rolePrompt: $('stHandsRolePrompt'),
+    proactive: $('stHandsProactive'), savePersona: $('stHandsPersonaSave'),
+    devName: $('stHandsDevName'), devPlatform: $('stHandsDevPlatform'), devPackages: $('stHandsDevPackages'),
+    pairBtn: $('stHandsPairBtn'), pairBanner: $('stHandsPairBanner'), pairCode: $('stHandsPairCode'), pairMeta: $('stHandsPairMeta'),
+    devices: $('stHandsDevices'),
+    goalTitle: $('stHandsGoalTitle'), goalSchedule: $('stHandsGoalSchedule'), goalAdd: $('stHandsGoalAdd'),
+    goals: $('stHandsGoals'), approvals: $('stHandsApprovals'),
+  };
+  const HANDS_PLATFORM_LABEL = { android: 'Android (Quanti Hands)', desktop: 'Desktop (quanty-hands)', ios: 'iOS' };
+  function renderHandsPersona(p) {
+    const x = p || {};
+    hd.agentName.value = x.agentName || 'Quanty';
+    hd.voice.value = x.voiceId || 'warm';
+    hd.rolePrompt.value = x.rolePrompt || '';
+    hd.proactive.checked = !!x.proactiveMode;
+  }
+  function renderHandsDevices(list) {
+    hd.devices.textContent = '';
+    if (!list.length) { hd.devices.append(el('li', 'key-empty', 'No paired devices yet.')); return; }
+    for (const d of list) {
+      const li = el('li', 'key-item');
+      const meta = el('div', 'key-meta');
+      const top = el('span', 'key-name conn-name', d.name);
+      top.append(el('span', 'badge', HANDS_PLATFORM_LABEL[d.platform] || d.platform));
+      top.append(el('span', d.status === 'online' ? 'badge ok' : 'badge acc', d.status === 'pairing' ? 'Pairing ready' : d.status));
+      meta.append(top);
+      const pkgs = Array.isArray(d.allowedPackages) && d.allowedPackages.length ? d.allowedPackages.join(', ') : 'None (fail-closed)';
+      const sub = el('span', 'key-sub');
+      if (d.pairingCode) {
+        sub.append(document.createTextNode('Code: '), el('code', '', d.pairingCode), document.createTextNode(' · Allowlist: ' + pkgs));
+      } else {
+        sub.textContent = 'Allowlist: ' + pkgs;
+      }
+      meta.append(sub);
+      const rm = el('button', 'btn danger', 'Revoke');
+      rm.type = 'button';
+      rm.addEventListener('click', () => revokeHandsDevice(d, rm));
+      li.append(meta, rm);
+      hd.devices.append(li);
+    }
+  }
+  function renderHandsGoals(list) {
+    hd.goals.textContent = '';
+    if (!list.length) { hd.goals.append(el('li', 'key-empty', 'No autonomous goals yet.')); return; }
+    for (const g of list) {
+      const li = el('li', 'key-item');
+      const meta = el('div', 'key-meta');
+      const top = el('span', 'key-name conn-name', g.title);
+      top.append(el('span', g.status === 'active' ? 'badge ok' : 'badge warn', g.status === 'active' ? 'Active' : 'Paused'));
+      meta.append(top);
+      meta.append(el('span', 'key-sub', g.schedule ? 'Schedule: ' + g.schedule : 'On demand'));
+      const acts = el('div', 'hands-acts');
+      const tog = el('button', 'btn', g.status === 'active' ? 'Pause' : 'Resume');
+      tog.type = 'button';
+      tog.addEventListener('click', () => toggleHandsGoal(g, tog));
+      const rm = el('button', 'btn danger', 'Delete');
+      rm.type = 'button';
+      rm.addEventListener('click', () => deleteHandsGoal(g, rm));
+      acts.append(tog, rm);
+      li.append(meta, acts);
+      hd.goals.append(li);
+    }
+  }
+  function renderHandsApprovals(list) {
+    hd.approvals.textContent = '';
+    if (!list.length) { hd.approvals.append(el('li', 'key-empty', 'No action approvals right now.')); return; }
+    for (const a of list) {
+      const li = el('li', 'key-item');
+      const meta = el('div', 'key-meta');
+      const top = el('span', 'key-name conn-name', a.summary);
+      top.append(el('span', 'badge', a.actionKind));
+      const badgeCls = a.status === 'approved' ? 'badge ok' : a.status === 'denied' ? 'badge bad' : 'badge warn';
+      top.append(el('span', badgeCls, a.status));
+      meta.append(top);
+      meta.append(el('span', 'key-sub', (a.deviceId ? 'Device ' + a.deviceId + ' · ' : '') + stamp(a.createdAt)));
+      li.append(meta);
+      if (a.status === 'pending') {
+        const acts = el('div', 'hands-acts');
+        const ok = el('button', 'btn primary', 'Approve');
+        const no = el('button', 'btn danger', 'Deny');
+        ok.type = no.type = 'button';
+        ok.addEventListener('click', () => decideHandsApproval(a, 'approve', ok, no));
+        no.addEventListener('click', () => decideHandsApproval(a, 'deny', ok, no));
+        acts.append(ok, no);
+        li.append(acts);
+      }
+      hd.approvals.append(li);
+    }
+  }
+  function renderHandsOverview(d) {
+    renderHandsPersona(d.persona);
+    renderHandsDevices(d.devices || []);
+    renderHandsGoals(d.goals || []);
+    renderHandsApprovals(d.approvals || []);
+  }
+  async function loadHands() {
+    hd.devices.textContent = '';
+    hd.devices.append(el('li', 'key-empty', 'Loading…'));
+    try {
+      const d = await apiJson('/api/hands/overview');
+      renderHandsOverview(d);
+    } catch (e) {
+      hd.devices.textContent = '';
+      hd.devices.append(el('li', 'key-empty', e.message));
+    }
+  }
+  async function saveHandsPersona() {
+    const agentName = hd.agentName.value.trim();
+    if (!agentName) { toast('Enter an agent name.', true); hd.agentName.focus(); return; }
+    hd.savePersona.disabled = true;
+    try {
+      const d = await apiJson('/api/hands/persona', {
+        method: 'PUT',
+        body: { agentName, voiceId: hd.voice.value, rolePrompt: hd.rolePrompt.value, proactiveMode: hd.proactive.checked },
+      });
+      renderHandsPersona(d.persona);
+      toast('Persona saved');
+    } catch (e) { toast(e.message, true); } finally { hd.savePersona.disabled = false; }
+  }
+  async function pairHandsDevice() {
+    const name = hd.devName.value.trim();
+    if (!name) { toast('Enter a device name.', true); hd.devName.focus(); return; }
+    const allowedPackages = hd.devPackages.value.split(/[\n,]+/).map((s) => s.trim()).filter(Boolean);
+    hd.pairBtn.disabled = true;
+    try {
+      const d = await apiJson('/api/hands/devices/pair', {
+        method: 'POST',
+        body: { name, platform: hd.devPlatform.value, allowedPackages },
+      });
+      hd.devName.value = '';
+      hd.devPackages.value = '';
+      hd.pairCode.textContent = d.device.pairingCode || '';
+      hd.pairMeta.textContent = `${d.device.name} · ${HANDS_PLATFORM_LABEL[d.device.platform] || d.device.platform}`;
+      hd.pairBanner.hidden = !d.device.pairingCode;
+      toast('Device paired');
+      await loadHands();
+    } catch (e) { toast(e.message, true); } finally { hd.pairBtn.disabled = false; }
+  }
+  async function revokeHandsDevice(d, btn) {
+    if (!confirm(`Revoke "${d.name}"? This device will lose access immediately.`)) return;
+    btn.disabled = true;
+    try {
+      await apiJson('/api/hands/devices/' + encodeURIComponent(d.id), { method: 'DELETE' });
+      toast('Device revoked');
+      await loadHands();
+    } catch (e) { toast(e.message, true); btn.disabled = false; }
+  }
+  async function addHandsGoal() {
+    const title = hd.goalTitle.value.trim();
+    if (!title) { toast('Enter a goal title.', true); hd.goalTitle.focus(); return; }
+    hd.goalAdd.disabled = true;
+    try {
+      await apiJson('/api/hands/goals', {
+        method: 'POST',
+        body: { title, schedule: hd.goalSchedule.value.trim() || null },
+      });
+      hd.goalTitle.value = '';
+      hd.goalSchedule.value = '';
+      toast('Goal added');
+      await loadHands();
+    } catch (e) { toast(e.message, true); } finally { hd.goalAdd.disabled = false; }
+  }
+  async function toggleHandsGoal(g, btn) {
+    btn.disabled = true;
+    try {
+      await apiJson('/api/hands/goals/' + encodeURIComponent(g.id), {
+        method: 'PATCH',
+        body: { status: g.status === 'active' ? 'paused' : 'active' },
+      });
+      await loadHands();
+    } catch (e) { toast(e.message, true); btn.disabled = false; }
+  }
+  async function deleteHandsGoal(g, btn) {
+    btn.disabled = true;
+    try {
+      await apiJson('/api/hands/goals/' + encodeURIComponent(g.id), { method: 'DELETE' });
+      toast('Goal removed');
+      await loadHands();
+    } catch (e) { toast(e.message, true); btn.disabled = false; }
+  }
+  async function decideHandsApproval(a, decision, okBtn, noBtn) {
+    okBtn.disabled = noBtn.disabled = true;
+    try {
+      await apiJson('/api/hands/approvals/' + encodeURIComponent(a.id) + '/decide', {
+        method: 'POST',
+        body: { decision },
+      });
+      toast(decision === 'approve' ? 'Action approved' : 'Action denied');
+      await loadHands();
+    } catch (e) { toast(e.message, true); okBtn.disabled = noBtn.disabled = false; }
+  }
+  hd.savePersona.addEventListener('click', saveHandsPersona);
+  hd.pairBtn.addEventListener('click', pairHandsDevice);
+  hd.goalAdd.addEventListener('click', addHandsGoal);
+  hd.goalTitle.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); addHandsGoal(); } });
+  E.settings.addEventListener('close', () => { hd.pairBanner.hidden = true; hd.pairCode.textContent = ''; });
 
   // ---------- tool status and confirmation cards (chat) ----------
   const tc = { chips: $('toolChips'), cards: $('toolCards') };

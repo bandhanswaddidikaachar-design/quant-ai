@@ -826,6 +826,10 @@ function userDeleteStatements(db, userId) {
     db.prepare('DELETE FROM connector_tokens WHERE user_id = ?1').bind(userId),
     db.prepare('DELETE FROM tool_actions WHERE user_id = ?1').bind(userId),
     db.prepare('DELETE FROM connector_audit WHERE user_id = ?1').bind(userId),
+    db.prepare('DELETE FROM hands_approvals WHERE user_id = ?1').bind(userId),
+    db.prepare('DELETE FROM hands_goals WHERE user_id = ?1').bind(userId),
+    db.prepare('DELETE FROM hands_devices WHERE user_id = ?1').bind(userId),
+    db.prepare('DELETE FROM hands_persona WHERE user_id = ?1').bind(userId),
     db.prepare('DELETE FROM memories WHERE user_id = ?1').bind(userId),
     db.prepare('DELETE FROM messages WHERE conversation_id IN (SELECT id FROM conversations WHERE user_id = ?1)').bind(userId),
     db.prepare('DELETE FROM conversations WHERE user_id = ?1').bind(userId),
@@ -2324,6 +2328,19 @@ async function handle(req, env, ctx) {
       : await tools.cancelAction(env, user.id, acm[1]);
     return json({ action });
   }
+  if (path === '/api/hands/overview' && method === 'GET') return handsOverview(env, user);
+  if (path === '/api/hands/persona' && method === 'PUT') return putHandsPersona(req, env, user);
+  if (path === '/api/hands/devices/pair' && method === 'POST') return pairHandsDevice(req, env, user);
+  const hdm = path.match(/^\/api\/hands\/devices\/([A-Za-z0-9_]{1,40})$/);
+  if (hdm && method === 'DELETE') return revokeHandsDevice(env, user, hdm[1]);
+  if (path === '/api/hands/goals' && method === 'POST') return createHandsGoal(req, env, user);
+  const hgm = path.match(/^\/api\/hands\/goals\/([A-Za-z0-9_]{1,40})$/);
+  if (hgm) {
+    if (method === 'PATCH') return patchHandsGoal(req, env, user, hgm[1]);
+    if (method === 'DELETE') return deleteHandsGoal(env, user, hgm[1]);
+  }
+  const ham = path.match(/^\/api\/hands\/approvals\/([A-Za-z0-9_]{1,40})\/decide$/);
+  if (ham && method === 'POST') return decideHandsApproval(req, env, user, ham[1]);
   return fail(404, 'NOT_FOUND', 'Not found');
 }
 
@@ -2344,6 +2361,256 @@ async function disconnectConnector(env, user, id) {
   const had = await connectors.deleteConnectorToken(env, user.id, id);
   if (had) await connectors.audit(env, user.id, id, 'disconnect');
   return json({ ok: true, removed: had });
+}
+
+// ---------- Quanti Hands companion (D1-backed) ----------
+const HANDS_VOICES = new Set(['warm', 'crisp', 'calm', 'studio']);
+const HANDS_PLATFORMS = new Set(['android', 'desktop', 'ios']);
+const HANDS_GOAL_STATUSES = new Set(['active', 'paused']);
+const HANDS_PKG_RE = /^[A-Za-z0-9._:/-]{1,160}$/;
+const HANDS_PAIR_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const HANDS_MAX_DEVICES = 20;
+const HANDS_MAX_GOALS = 50;
+
+function genPairingCode() {
+  const b = crypto.getRandomValues(new Uint8Array(6));
+  let s = '';
+  for (let i = 0; i < 6; i++) s += HANDS_PAIR_CHARS[b[i] & 31];
+  return s;
+}
+function publicHandsPersona(row) {
+  if (!row) return { agentName: 'Quanty', rolePrompt: '', voiceId: 'warm', proactiveMode: false, updatedAt: null };
+  return {
+    agentName: row.agent_name || 'Quanty',
+    rolePrompt: row.role_prompt || '',
+    voiceId: row.voice_id || 'warm',
+    proactiveMode: !!row.proactive_mode,
+    updatedAt: row.updated_at ?? null,
+  };
+}
+function publicHandsDevice(row) {
+  let pkgs = [];
+  try {
+    const p = JSON.parse(row.allowed_packages_json || '[]');
+    if (Array.isArray(p)) pkgs = p.filter((x) => typeof x === 'string');
+  } catch { pkgs = []; }
+  return {
+    id: row.id,
+    name: row.name,
+    platform: row.platform,
+    pairingCode: row.pairing_code || null,
+    status: row.status,
+    allowedPackages: pkgs,
+    lastSeenAt: row.last_seen_at ?? null,
+    createdAt: row.created_at,
+  };
+}
+function publicHandsGoal(row) {
+  return {
+    id: row.id,
+    title: row.title,
+    status: row.status,
+    schedule: row.schedule || null,
+    lastRunAt: row.last_run_at ?? null,
+    createdAt: row.created_at,
+  };
+}
+function publicHandsApproval(row) {
+  return {
+    id: row.id,
+    deviceId: row.device_id || null,
+    actionKind: row.action_kind,
+    summary: row.summary,
+    status: row.status,
+    createdAt: row.created_at,
+    decidedAt: row.decided_at ?? null,
+  };
+}
+
+async function handsOverview(env, user) {
+  const [persona, devRes, goalRes, appRes] = await Promise.all([
+    env.DB.prepare('SELECT agent_name, role_prompt, voice_id, proactive_mode, updated_at FROM hands_persona WHERE user_id = ?1')
+      .bind(user.id).first(),
+    env.DB.prepare("SELECT id, name, platform, pairing_code, status, allowed_packages_json, last_seen_at, created_at FROM hands_devices WHERE user_id = ?1 AND status <> 'revoked' ORDER BY created_at DESC LIMIT 50")
+      .bind(user.id).all(),
+    env.DB.prepare('SELECT id, title, status, schedule, last_run_at, created_at FROM hands_goals WHERE user_id = ?1 ORDER BY created_at DESC LIMIT 100')
+      .bind(user.id).all(),
+    env.DB.prepare("SELECT id, device_id, action_kind, summary, status, created_at, decided_at FROM hands_approvals WHERE user_id = ?1 ORDER BY CASE WHEN status = 'pending' THEN 0 ELSE 1 END, created_at DESC LIMIT 50")
+      .bind(user.id).all(),
+  ]);
+  return json({
+    persona: publicHandsPersona(persona),
+    devices: (devRes.results || []).map(publicHandsDevice),
+    goals: (goalRes.results || []).map(publicHandsGoal),
+    approvals: (appRes.results || []).map(publicHandsApproval),
+  });
+}
+
+async function putHandsPersona(req, env, user) {
+  const b = await readJson(req, 16000);
+  const existing = await env.DB.prepare('SELECT agent_name, role_prompt, voice_id, proactive_mode FROM hands_persona WHERE user_id = ?1')
+    .bind(user.id).first();
+  const cur = publicHandsPersona(existing);
+
+  const rawName = b.agentName !== undefined ? b.agentName : b.agent_name;
+  let agentName = cur.agentName;
+  if (rawName !== undefined) {
+    if (typeof rawName !== 'string') return fail(400, 'BAD_REQUEST', 'Agent name must be text.');
+    agentName = rawName.replace(/\s+/g, ' ').trim();
+    if (!agentName || agentName.length > 60) return fail(400, 'BAD_REQUEST', 'Agent name must be 1 to 60 characters.');
+  }
+
+  const rawVoice = b.voiceId !== undefined ? b.voiceId : b.voice_id;
+  let voiceId = cur.voiceId;
+  if (rawVoice !== undefined) {
+    if (typeof rawVoice !== 'string' || !HANDS_VOICES.has(rawVoice)) return fail(400, 'BAD_REQUEST', 'Unsupported voice option.');
+    voiceId = rawVoice;
+  }
+
+  const rawPrompt = b.rolePrompt !== undefined ? b.rolePrompt : b.role_prompt;
+  let rolePrompt = cur.rolePrompt;
+  if (rawPrompt !== undefined) {
+    if (typeof rawPrompt !== 'string') return fail(400, 'BAD_REQUEST', 'Role prompt must be text.');
+    rolePrompt = rawPrompt.trim();
+    if (rolePrompt.length > 4000) return fail(400, 'BAD_REQUEST', 'Role prompt can be up to 4000 characters.');
+  }
+
+  const rawPro = b.proactiveMode !== undefined ? b.proactiveMode : b.proactive_mode;
+  let proactiveMode = cur.proactiveMode;
+  if (rawPro !== undefined) {
+    if (typeof rawPro !== 'boolean' && rawPro !== 0 && rawPro !== 1) return fail(400, 'BAD_REQUEST', 'proactiveMode must be boolean.');
+    proactiveMode = !!rawPro;
+  }
+
+  const t = now();
+  await env.DB.prepare(`INSERT INTO hands_persona (user_id, agent_name, role_prompt, voice_id, proactive_mode, updated_at)
+      VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+      ON CONFLICT(user_id) DO UPDATE SET agent_name = excluded.agent_name, role_prompt = excluded.role_prompt, voice_id = excluded.voice_id, proactive_mode = excluded.proactive_mode, updated_at = excluded.updated_at`)
+    .bind(user.id, agentName, rolePrompt, voiceId, proactiveMode ? 1 : 0, t).run();
+  return json({ persona: { agentName, rolePrompt, voiceId, proactiveMode, updatedAt: t } });
+}
+
+async function pairHandsDevice(req, env, user) {
+  const b = await readJson(req, 12000);
+  const name = typeof b.name === 'string' ? b.name.replace(/\s+/g, ' ').trim() : '';
+  if (!name || name.length > 80) return fail(400, 'BAD_REQUEST', 'Device name must be 1 to 80 characters.');
+  const platform = typeof b.platform === 'string' ? b.platform.trim().toLowerCase() : '';
+  if (!HANDS_PLATFORMS.has(platform)) return fail(400, 'BAD_REQUEST', 'Platform must be android, desktop, or ios.');
+
+  const rawPkgs = b.allowedPackages !== undefined ? b.allowedPackages : b.allowed_packages;
+  const pkgs = [];
+  if (rawPkgs !== undefined && rawPkgs !== null) {
+    if (!Array.isArray(rawPkgs)) return fail(400, 'BAD_REQUEST', 'allowedPackages must be an array.');
+    if (rawPkgs.length > 50) return fail(400, 'BAD_REQUEST', 'At most 50 allowed packages.');
+    for (const p of rawPkgs) {
+      if (typeof p !== 'string') return fail(400, 'BAD_REQUEST', 'Each package must be a string.');
+      const trimmed = p.trim();
+      if (!trimmed) continue;
+      if (!HANDS_PKG_RE.test(trimmed)) return fail(400, 'BAD_REQUEST', 'Invalid package identifier.');
+      if (!pkgs.includes(trimmed)) pkgs.push(trimmed);
+    }
+  }
+
+  const id = rid('hd_').slice(0, 26);
+  const code = genPairingCode();
+  const t = now();
+  const pkgsJson = JSON.stringify(pkgs);
+  const r = await env.DB.prepare(`INSERT INTO hands_devices (id, user_id, name, platform, pairing_code, status, allowed_packages_json, last_seen_at, created_at)
+      SELECT ?1, ?2, ?3, ?4, ?5, 'pairing', ?6, NULL, ?7
+      WHERE (SELECT COUNT(*) FROM hands_devices WHERE user_id = ?2 AND status <> 'revoked') < ?8`)
+    .bind(id, user.id, name, platform, code, pkgsJson, t, HANDS_MAX_DEVICES).run();
+  if (!r || !r.meta || !r.meta.changes) return fail(409, 'DEVICE_LIMIT', `You can pair up to ${HANDS_MAX_DEVICES} devices. Revoke one first.`);
+  return json({
+    device: { id, name, platform, pairingCode: code, status: 'pairing', allowedPackages: pkgs, lastSeenAt: null, createdAt: t },
+  }, 201);
+}
+
+async function revokeHandsDevice(env, user, id) {
+  const r = await env.DB.prepare("UPDATE hands_devices SET status = 'revoked', pairing_code = NULL WHERE id = ?1 AND user_id = ?2 AND status <> 'revoked'")
+    .bind(id, user.id).run();
+  if (!r || !r.meta || !r.meta.changes) return fail(404, 'NOT_FOUND', 'Device not found');
+  return json({ ok: true });
+}
+
+async function createHandsGoal(req, env, user) {
+  const b = await readJson(req, 4000);
+  const title = typeof b.title === 'string' ? b.title.replace(/\s+/g, ' ').trim() : '';
+  if (!title || title.length > 200) return fail(400, 'BAD_REQUEST', 'Goal title must be 1 to 200 characters.');
+  let schedule = null;
+  if (b.schedule !== undefined && b.schedule !== null) {
+    if (typeof b.schedule !== 'string') return fail(400, 'BAD_REQUEST', 'Schedule must be text.');
+    const s = b.schedule.replace(/\s+/g, ' ').trim();
+    if (s.length > 80) return fail(400, 'BAD_REQUEST', 'Schedule can be up to 80 characters.');
+    schedule = s || null;
+  }
+  const status = b.status === undefined ? 'active' : String(b.status);
+  if (!HANDS_GOAL_STATUSES.has(status)) return fail(400, 'BAD_REQUEST', 'Status must be active or paused.');
+
+  const id = rid('hg_').slice(0, 26);
+  const t = now();
+  const r = await env.DB.prepare(`INSERT INTO hands_goals (id, user_id, title, status, schedule, last_run_at, created_at)
+      SELECT ?1, ?2, ?3, ?4, ?5, NULL, ?6
+      WHERE (SELECT COUNT(*) FROM hands_goals WHERE user_id = ?2) < ?7`)
+    .bind(id, user.id, title, status, schedule, t, HANDS_MAX_GOALS).run();
+  if (!r || !r.meta || !r.meta.changes) return fail(409, 'GOAL_LIMIT', `You can have up to ${HANDS_MAX_GOALS} goals. Delete one first.`);
+  return json({ goal: { id, title, status, schedule, lastRunAt: null, createdAt: t } }, 201);
+}
+
+async function patchHandsGoal(req, env, user, id) {
+  const cur = await env.DB.prepare('SELECT id, title, status, schedule, last_run_at, created_at FROM hands_goals WHERE id = ?1 AND user_id = ?2')
+    .bind(id, user.id).first();
+  if (!cur) return fail(404, 'NOT_FOUND', 'Goal not found');
+  const b = await readJson(req, 4000);
+  let title = cur.title;
+  if (b.title !== undefined) {
+    if (typeof b.title !== 'string') return fail(400, 'BAD_REQUEST', 'Goal title must be text.');
+    title = b.title.replace(/\s+/g, ' ').trim();
+    if (!title || title.length > 200) return fail(400, 'BAD_REQUEST', 'Goal title must be 1 to 200 characters.');
+  }
+  let status = cur.status;
+  if (b.status !== undefined) {
+    if (typeof b.status !== 'string' || !HANDS_GOAL_STATUSES.has(b.status)) return fail(400, 'BAD_REQUEST', 'Status must be active or paused.');
+    status = b.status;
+  }
+  let schedule = cur.schedule;
+  if (b.schedule !== undefined) {
+    if (b.schedule === null) schedule = null;
+    else if (typeof b.schedule !== 'string') return fail(400, 'BAD_REQUEST', 'Schedule must be text.');
+    else {
+      const s = b.schedule.replace(/\s+/g, ' ').trim();
+      if (s.length > 80) return fail(400, 'BAD_REQUEST', 'Schedule can be up to 80 characters.');
+      schedule = s || null;
+    }
+  }
+  await env.DB.prepare('UPDATE hands_goals SET title = ?1, status = ?2, schedule = ?3 WHERE id = ?4 AND user_id = ?5')
+    .bind(title, status, schedule, id, user.id).run();
+  return json({ goal: publicHandsGoal({ ...cur, title, status, schedule }) });
+}
+
+async function deleteHandsGoal(env, user, id) {
+  const r = await env.DB.prepare('DELETE FROM hands_goals WHERE id = ?1 AND user_id = ?2').bind(id, user.id).run();
+  if (!r || !r.meta || !r.meta.changes) return fail(404, 'NOT_FOUND', 'Goal not found');
+  return json({ ok: true });
+}
+
+async function decideHandsApproval(req, env, user, id) {
+  const b = await readJson(req, 1000);
+  const decision = b && b.decision;
+  if (decision !== 'approve' && decision !== 'deny') {
+    return fail(400, 'BAD_REQUEST', 'decision must be approve or deny.');
+  }
+  const nextStatus = decision === 'approve' ? 'approved' : 'denied';
+  const t = now();
+  const r = await env.DB.prepare("UPDATE hands_approvals SET status = ?3, decided_at = ?4 WHERE id = ?1 AND user_id = ?2 AND status = 'pending'")
+    .bind(id, user.id, nextStatus, t).run();
+  if (!r || !r.meta || !r.meta.changes) {
+    const existing = await env.DB.prepare('SELECT id, status FROM hands_approvals WHERE id = ?1 AND user_id = ?2').bind(id, user.id).first();
+    if (!existing) return fail(404, 'NOT_FOUND', 'Approval not found');
+    return fail(409, 'ALREADY_DECIDED', `This request is already ${existing.status}.`);
+  }
+  const row = await env.DB.prepare('SELECT id, device_id, action_kind, summary, status, created_at, decided_at FROM hands_approvals WHERE id = ?1 AND user_id = ?2')
+    .bind(id, user.id).first();
+  return json({ approval: publicHandsApproval(row) });
 }
 
 export default {

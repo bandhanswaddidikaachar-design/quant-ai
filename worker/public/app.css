@@ -464,8 +464,16 @@ kbd.kbd{font:11px var(--mono);color:var(--fg3);margin-left:auto}
 .key-snippet pre{margin:0;padding:12px 12px 12px;padding-right:72px;border-radius:var(--r2);background:var(--code);font-size:12px;line-height:1.5;overflow-x:auto;white-space:pre}
 .key-snippet .btn{position:absolute;top:6px;right:6px;padding:4px 10px;font-size:12px}
 .badge.warn{background:color-mix(in srgb,var(--warn) 22%,transparent);color:var(--fg)}
+.badge.ok{background:color-mix(in srgb,var(--ok) 20%,transparent);color:var(--fg)}
+.badge.bad{background:color-mix(in srgb,var(--danger) 20%,transparent);color:var(--fg)}
 .conn-name{display:flex;align-items:center;gap:8px}
 .conn-form{display:flex;flex-direction:column;gap:8px}
+.hands-form{display:flex;flex-direction:column;gap:8px}
+.hands-row{display:flex;gap:8px;flex-wrap:wrap}
+.hands-row input,.hands-row select{flex:1;min-width:140px;padding:9px 11px;border:1px solid var(--line2);border-radius:var(--r2);background:var(--bg);color:inherit;font:inherit}
+.hands-code{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.hands-code-val{font:700 18px var(--mono);letter-spacing:.16em;padding:4px 10px;border-radius:var(--r-sm);background:var(--bg);border:1px solid var(--line2);color:var(--acc)}
+.hands-acts{display:flex;gap:6px;flex:none;flex-wrap:wrap}
 .conn-audit{list-style:none;margin:0;padding:0;display:grid;gap:6px;max-height:220px;overflow-y:auto}
 .conn-ev{display:flex;gap:10px;font-size:12.5px;color:var(--fg2);line-height:1.45}
 .conn-ev.bad .conn-what{color:var(--danger)}

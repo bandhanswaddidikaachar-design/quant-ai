@@ -100,7 +100,7 @@ test('SSO CTA, >=44px touch targets, and ecosystem footer links', () => {
   for (const [label, url] of [
     ['QuantMail', 'https://quantmail.in'],
     ['QuantGit', 'https://git.quantrinity.in'],
-    ['QuantZing', 'https://quantzing.in'],
+    ['QuantZing', 'https://quantzing.quantrinity.in'],
     ['QuantCooks', 'https://cooks.quantrinity.in'],
   ]) {
     assert.ok(html.includes(`href="${url}"`), `missing ecosystem url ${url}`);
