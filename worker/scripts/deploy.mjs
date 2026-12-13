@@ -170,6 +170,8 @@ const metadata = {
     { type: 'd1', name: 'DB', id: '2d00a90f-a3c3-44b9-8ef2-775439e7b05d' },
     { type: 'r2_bucket', name: 'MEDIA', bucket_name: 'quanti-media' },
     { type: 'plain_text', name: 'QUANTMAIL_API', text: 'https://api.quantmail.in' },
+    { type: 'plain_text', name: 'QUANTID_ISSUER', text: 'https://id.quantmail.in/oidc' },
+    { type: 'plain_text', name: 'QUANTID_CLIENT_ID', text: 'quanty' },
     ...(adminEmails ? [{ type: 'secret_text', name: 'ADMIN_EMAILS', text: adminEmails }] : []),
   ],
 };

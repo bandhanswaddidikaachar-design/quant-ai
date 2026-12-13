@@ -72,6 +72,7 @@
       <input id="lgPw" name="password" type="password" autocomplete="current-password" maxlength="256" required></label>
     <div id="lgErr" class="form-err" role="alert" hidden></div>
     <button id="lgBtn" class="btn primary wide" type="submit">Sign in</button>
+    <a id="lgOidc" class="btn wide" href="/api/auth/oidc/start" style="text-align:center;text-decoration:none">Continue with QuantID</a>
     <p class="login-foot">No account? <a href="https://quantmail.in" target="_blank" rel="noopener">Create a free QuantMail ID</a></p>
   </form>
 </div>
@@ -319,7 +320,7 @@
 </dialog>
 
 <div id="lightbox" class="lightbox" hidden>
-  <img id="lbImg" alt="">
+  <img id="lbImg" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==" alt="">
   <div class="lb-acts">
     <a id="lbDl" class="btn" href="#" download><svg class="ic sm"><use href="#i-download"/></svg>Download</a>
     <button id="lbClose" class="btn" type="button"><svg class="ic sm"><use href="#i-x"/></svg>Close</button>
