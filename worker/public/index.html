@@ -5,7 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>Quanty</title>
 <meta name="description" content="Quanty by Quantrinity: chat, code, reasoning, vision, image creation and voice in one app.">
-<meta name="theme-color" content="#212121" id="themeColor">
+<meta name="theme-color" content="#090A0E" id="themeColor">
+<meta name="color-scheme" content="dark light">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Quanty">
 <meta name="mobile-web-app-capable" content="yes">
@@ -72,8 +73,14 @@
       <input id="lgPw" name="password" type="password" autocomplete="current-password" maxlength="256" required></label>
     <div id="lgErr" class="form-err" role="alert" hidden></div>
     <button id="lgBtn" class="btn primary wide" type="submit">Sign in</button>
-    <a id="lgOidc" class="btn wide" href="/api/auth/oidc/start" style="text-align:center;text-decoration:none">Continue with QuantID</a>
-    <p class="login-foot">No account? <a href="https://quantmail.in" target="_blank" rel="noopener">Create a free QuantMail ID</a></p>
+    <a id="lgOidc" class="btn wide" href="/api/auth/oidc/start">Continue with QuantMail</a>
+    <p class="login-foot"><span>No account?</span> <a href="https://quantmail.in" target="_blank" rel="noopener">Create a free QuantMail ID</a></p>
+    <nav class="login-eco" aria-label="Quantrinity ecosystem">
+      <a href="https://quantmail.in" target="_blank" rel="noopener">QuantMail</a>
+      <a href="https://git.quantrinity.in" target="_blank" rel="noopener">QuantGit</a>
+      <a href="https://quantzing.in" target="_blank" rel="noopener">QuantZing</a>
+      <a href="https://cooks.quantrinity.in" target="_blank" rel="noopener">QuantCooks</a>
+    </nav>
   </form>
 </div>
 
@@ -186,7 +193,7 @@
     </section>
     <section class="st-sec" data-tab="general">
       <label class="field row"><span>Theme</span>
-        <select id="stTheme"><option value="system">System</option><option value="dark">Dark</option><option value="light">Light</option></select></label>
+        <select id="stTheme"><option value="dark">Dark</option><option value="light">Light</option><option value="system">System</option></select></label>
       <label class="field row"><span>Default model</span><select id="stModel"></select></label>
     </section>
     <section class="st-sec" data-tab="personal">

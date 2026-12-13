@@ -3,12 +3,11 @@
    --acc/--bg 6.3:1, --danger/--bg 5.8:1; light --fg/--bg 19.4:1, --fg2/--bg 6.6:1, --fg3/--bg 5.7:1,
    --fg3/--bg3 5.2:1, --acc/--bg 5.5:1, --danger/--bg 5.6:1. --accfg on --acc 7.1:1 dark / 5.5:1 light. */
 :root{
-  --bg:#212121;--bg2:#171717;--bg3:#2f2f2f;--bg4:#3a3a3a;--line:#333333;--line2:#424242;
-  --fg:#ececec;--fg2:#b4b4b4;--fg3:#9b9b9b;--acc:#a594ff;--acc2:var(--acc);--accfg:#171717;
+  --bg:#090A0E;--bg2:#111318;--bg3:#1C1F26;--bg4:#262A34;--line:#232732;--line2:#323746;
+  --fg:#F0F2F7;--fg2:#B4BAC6;--fg3:#8E95A5;--acc:#a594ff;--acc2:var(--acc);--accfg:#090A0E;
   --danger:#ff6b6b;--ok:#2fbf71;--warn:#f0b429;
-  --user:#2f2f2f;--code:#181818;--codehead:#262626;--shadow:0 8px 24px rgba(0,0,0,.4);
-  /* Syntax tokens (GitHub-dark-like) on --code #181818. Measured WCAG contrast: com/meta 5.8:1,
-     str 11.6, num/attr/lit 9.1, kw 7.0, type/var 9.2, fn 9.1, tag 11.6, add 14.0, del 13.9. */
+  --user:#1C1F26;--code:#111318;--codehead:#1C1F26;--shadow:0 12px 32px rgba(0,0,0,.6);
+  /* Syntax tokens (GitHub-dark-like) on --code #111318. */
   --tk-com:#8b949e;--tk-str:#a5d6ff;--tk-num:#79c0ff;--tk-kw:#ff7b72;--tk-lit:#79c0ff;
   --tk-type:#ffa657;--tk-fn:#d2a8ff;--tk-attr:#79c0ff;--tk-tag:#7ee787;--tk-var:#ffa657;
   --tk-meta:#8b949e;--tk-add:#aff5b4;--tk-del:#ffdcd7;
@@ -25,7 +24,7 @@
   color-scheme:dark;
 }
 @media (prefers-color-scheme:light){
-  :root:not([data-theme=dark]){
+  :root[data-theme=system]{
     --bg:#ffffff;--bg2:#f9f9f9;--bg3:#f4f4f4;--bg4:#e8e8e8;--line:#e5e5e5;--line2:#d4d4d4;
     --fg:#0d0d0d;--fg2:#5d5d5d;--fg3:#666666;--acc:#6b4fe0;--accfg:#ffffff;--danger:#c62828;
     --user:#f4f4f4;--code:#f9f9f9;--codehead:#efefef;
@@ -63,13 +62,13 @@ a{color:var(--acc2)}
 kbd.kbd{font:11px var(--mono);color:var(--fg3);margin-left:auto}
 
 /* buttons */
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:38px;padding:0 16px;border-radius:var(--r2);background:var(--bg3);border:1px solid var(--line2);font-weight:500;text-decoration:none;color:var(--fg);transition:background .15s}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:38px;padding:0 16px;border-radius:var(--r2);background:var(--bg3);border:1px solid var(--line2);font-weight:500;text-align:center;text-decoration:none;color:var(--fg);transition:background .15s}
 .btn:hover{background:var(--bg4)}
 .btn.primary{background:var(--fg);border-color:transparent;color:var(--bg)}
 .btn.primary:hover{opacity:.88}
 .btn.danger{color:var(--danger);border-color:color-mix(in srgb,var(--danger) 40%,transparent);background:transparent}
 .btn.danger:hover{background:color-mix(in srgb,var(--danger) 10%,transparent)}
-.btn.wide{width:100%;height:44px}
+.btn.wide{width:100%;min-height:44px;padding:10px 16px}
 .icon-btn{display:inline-grid;place-items:center;width:36px;height:36px;border-radius:var(--r2);color:var(--fg2);transition:background .15s,color .15s}
 .icon-btn:hover{background:var(--bg3);color:var(--fg)}
 .icon-btn.sm{width:30px;height:30px}
@@ -91,7 +90,11 @@ kbd.kbd{font:11px var(--mono);color:var(--fg3);margin-left:auto}
 .login-logo{width:52px;height:52px;align-self:center}
 .login-card h1{font-size:24px;margin:4px 0 0;text-align:center;letter-spacing:-.01em}
 .login-sub{margin:0 0 6px;text-align:center;color:var(--fg2)}
-.login-foot{margin:4px 0 0;text-align:center;color:var(--fg3);font-size:14px}
+.login-foot{margin:0;text-align:center;color:var(--fg3);font-size:14px;display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:2px}
+.login-foot a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:8px 10px;border-radius:var(--r2)}
+.login-eco{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:2px 6px;padding-top:8px;border-top:1px solid var(--line);font-size:12.5px}
+.login-eco a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:8px 10px;color:var(--fg3);text-decoration:none;border-radius:var(--r2);transition:color .15s}
+.login-eco a:hover{color:var(--fg)}
 .field{display:flex;flex-direction:column;gap:6px;font-size:13.5px;color:var(--fg2)}
 .field.row{flex-direction:row;align-items:center;justify-content:space-between;gap:12px}
 .field input,.field select,.field textarea{background:var(--bg);border:1px solid var(--line2);border-radius:var(--r2);padding:10px 12px;color:var(--fg);font-size:15px;outline:none;transition:border-color .15s}
@@ -554,4 +557,5 @@ kbd.key{font:12px var(--mono);padding:2px 7px;border-radius:6px;border:1px solid
   .conv a{padding:10px 10px}
   .sb-toggle,#sbClose{width:44px;height:44px}
   .proj-head .icon-btn.sm,.proj-acts .icon-btn.sm{width:36px;height:36px}
+  .login .btn,.login-foot a,.login-eco a{min-height:44px}
 }

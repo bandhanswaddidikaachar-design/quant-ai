@@ -155,24 +155,26 @@
 
   // ---------- theme ----------
   function applyTheme(t) {
-    const root = document.documentElement;
-    if (t === 'light' || t === 'dark') root.setAttribute('data-theme', t); else root.removeAttribute('data-theme');
-    const dark = t === 'dark' || (t !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
-    $('themeColor').setAttribute('content', dark ? '#212121' : '#ffffff');
+    const mode = t === 'light' || t === 'system' ? t : 'dark';
+    document.documentElement.setAttribute('data-theme', mode);
+    const dark = mode === 'dark' || (mode === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+    $('themeColor').setAttribute('content', dark ? '#090A0E' : '#ffffff');
   }
-  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme(lsGet('quanty.theme') || 'system'));
-  applyTheme(lsGet('quanty.theme') || 'system');
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme(lsGet('quanty.theme') || 'dark'));
+  applyTheme(lsGet('quanty.theme') || 'dark');
 
   // ---------- boot & auth ----------
   async function boot() {
     E.splashMsg.textContent = '';
     E.splashRetry.hidden = true;
     try {
-      const [mr, me] = await Promise.all([apiJson('/api/models'), api('/api/me')]);
+      const [mr, sess] = await Promise.all([apiJson('/api/models'), api('/api/session')]);
       S.models = mr.models || [];
-      if (me.status === 401) { showLogin(); return; }
-      if (!me.ok) throw await errorFrom(me);
-      onSignedIn(await me.json());
+      if (sess.status === 401) { showLogin(); return; }
+      if (!sess.ok) throw await errorFrom(sess);
+      const data = await sess.json();
+      if (!data || !data.authenticated) { showLogin(); return; }
+      onSignedIn(data);
     } catch (e) {
       E.splashMsg.textContent = 'Quanty could not load. ' + (navigator.onLine ? 'Please try again.' : 'You are offline.');
       E.splashRetry.hidden = false;
@@ -1350,7 +1352,7 @@
     const box = el('div', 'atts');
     for (const a of m.attachments) {
       const src = a.localUrl || (a.key ? mediaUrl(a.key) : '');
-      if (/^image\//.test(a.type || '')) {
+      if (src && /^image\//.test(a.type || '')) {
         const b = el('button', 'att-img');
         b.type = 'button';
         b.setAttribute('aria-label', 'Open image');
@@ -1907,13 +1909,14 @@
   $('pvClose').addEventListener('click', closePreview);
 
   // ---------- lightbox ----------
+  const BLANK_IMG = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
   function openLightbox(src, name) {
-    E.lbImg.src = src;
-    E.lbDl.href = src;
+    E.lbImg.src = src || BLANK_IMG;
+    E.lbDl.href = src || '#';
     E.lbDl.setAttribute('download', name || 'image.jpg');
     E.lightbox.hidden = false;
   }
-  function closeLightbox() { E.lightbox.hidden = true; E.lbImg.removeAttribute('src'); }
+  function closeLightbox() { E.lightbox.hidden = true; E.lbImg.src = BLANK_IMG; }
   $('lbClose').addEventListener('click', closeLightbox);
   E.lightbox.addEventListener('click', (e) => { if (e.target === E.lightbox) closeLightbox(); });
 
@@ -1957,7 +1960,8 @@
     $('stName').textContent = name;
     $('stEmail').textContent = u.email || (u.handle ? u.handle + '@quantmail.in' : '');
     $('stAcctEmail').textContent = $('stEmail').textContent.trim() || 'your email';
-    st.theme.value = lsGet('quanty.theme') || 'system';
+    const savedTheme = lsGet('quanty.theme');
+    st.theme.value = savedTheme === 'light' || savedTheme === 'system' ? savedTheme : 'dark';
     st.model.textContent = '';
     for (const m of S.models) {
       const o = el('option', '', m.name);
@@ -1995,7 +1999,7 @@
   }
   st.theme.addEventListener('change', () => {
     const v = st.theme.value;
-    lsSet('quanty.theme', v === 'system' ? null : v);
+    lsSet('quanty.theme', v === 'dark' ? null : v);
     applyTheme(v);
   });
   $('stSave').addEventListener('click', async (e) => {

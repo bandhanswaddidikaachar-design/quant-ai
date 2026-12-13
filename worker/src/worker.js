@@ -2244,6 +2244,11 @@ async function handle(req, env, ctx) {
   if (path === '/api/models' && method === 'GET') {
     return json({ models: MODELS.map((m) => ({ key: m.key, name: m.name, engine: m.engine, desc: m.desc, reasoning: m.reasoning, vision: m.vision, premium: !!m.premium })) });
   }
+  if (path === '/api/session' && method === 'GET') {
+    const user = await getUser(req, env);
+    if (!user) return json({ authenticated: false });
+    return json({ authenticated: true, user: publicUser(user), settings: parseSettings(user) });
+  }
 
   const user = await getUser(req, env);
   if (!user) return fail(401, 'UNAUTHENTICATED', 'Please sign in.');
