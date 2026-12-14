@@ -41,6 +41,10 @@
     ctx: $('ctxMenu'), chatMore: $('chatMore'), settings: $('settings'), preview: $('preview'), pvFrame: $('pvFrame'),
     pvCode: $('pvCode'), pvKind: $('pvKind'), pvReload: $('pvReload'),
     pvTabPreview: $('pvTabPreview'), pvTabCode: $('pvTabCode'),
+    mentionMenu: $('mentionMenu'),
+    cmdDlg: $('cmdDlg'), cmdInput: $('cmdInput'), cmdList: $('cmdList'), cmdClose: $('cmdClose'),
+    sbStatus: $('sbStatus'), sbUsageBtn: $('sbUsageBtn'), sbUsageText: $('sbUsageText'),
+    sbHandsBtn: $('sbHandsBtn'), sbHandsText: $('sbHandsText'),
     lightbox: $('lightbox'), lbImg: $('lbImg'), lbDl: $('lbDl'), toasts: $('toasts'),
   };
 
@@ -233,6 +237,7 @@
     renderProjects();
     loadConvs();
     loadProjects();
+    loadSidebarStatus();
     route();
   }
 
@@ -703,6 +708,7 @@
     else openSidebar();
   }
   function focusSearch() {
+    if (S.user && E.cmdDlg && typeof openCmdDlg === 'function') { openCmdDlg(); return; }
     if (desktopMQ.matches) { if (E.app.classList.contains('sb-collapsed')) setCollapsed(false); } else openSidebar();
     E.search.focus();
   }
@@ -820,34 +826,51 @@
   pj.dlg.addEventListener('click', (e) => { if (e.target === pj.dlg) pj.dlg.close(); });
   pj.dlg.addEventListener('close', () => { pj.proj = null; pj.done = null; });
 
-  // ---------- model picker ----------
+  // ---------- model picker (Crust / Mantle / Core tiers, ADR-026) ----------
+  const MODEL_TIERS = [
+    { id: 'crust', label: 'Crust · Fast everyday', keys: new Set(['fast']) },
+    { id: 'mantle', label: 'Mantle · Balanced, Code & Vision', keys: new Set(['pro', 'code', 'vision']) },
+    { id: 'core', label: 'Core · Deep Reasoning & Research', keys: new Set(['think', 'open']) },
+  ];
+  function tierForModel(m) {
+    const bare = String((m && m.key) || '').replace(/^quant[iy]-/, '');
+    for (const t of MODEL_TIERS) if (t.keys.has(bare)) return t.id;
+    return 'mantle';
+  }
   function renderModelMenu() {
     E.modelName.textContent = S.imageMode ? 'Quanty Image' : (S.model ? S.model.name : 'Quanty');
     const menu = E.modelMenu;
     menu.textContent = '';
-    for (const m of S.models) {
-      const b = el('button', 'mm-item');
-      b.type = 'button';
-      b.setAttribute('role', 'option');
-      b.setAttribute('aria-selected', String(!S.imageMode && S.model && m.key === S.model.key));
-      const main = el('div', 'mm-main');
-      const name = el('div', 'mm-name', m.name);
-      if (m.vision) name.append(el('span', 'badge', 'Vision'));
-      if (m.reasoning === 'toggle') name.append(el('span', 'badge acc', 'Think toggle'));
-      else if (m.reasoning === 'always') name.append(el('span', 'badge acc', 'Reasoning'));
-      if (m.premium) name.append(el('span', 'badge', 'Limited'));
-      if (S.settings && S.settings.defaultModel === m.key) name.append(el('span', 'badge', 'Default'));
-      main.append(name, el('div', 'mm-desc', m.desc || ''), el('div', 'mm-engine', m.engine || ''));
-      b.append(main, icon('check', 'mm-check'));
-      b.addEventListener('click', () => {
-        S.model = m;
-        if (S.imageMode) setImageMode(false);
-        closeMenus();
-        renderModelMenu();
-        updateComposer();
-        E.input.focus();
-      });
-      menu.append(b);
+    const buckets = new Map(MODEL_TIERS.map((t) => [t.id, []]));
+    for (const m of S.models) buckets.get(tierForModel(m)).push(m);
+    for (const tier of MODEL_TIERS) {
+      const group = buckets.get(tier.id);
+      if (!group || !group.length) continue;
+      menu.append(el('div', 'mm-group', tier.label));
+      for (const m of group) {
+        const b = el('button', 'mm-item');
+        b.type = 'button';
+        b.setAttribute('role', 'option');
+        b.setAttribute('aria-selected', String(!S.imageMode && S.model && m.key === S.model.key));
+        const main = el('div', 'mm-main');
+        const name = el('div', 'mm-name', m.name);
+        if (m.vision) name.append(el('span', 'badge', 'Vision'));
+        if (m.reasoning === 'toggle') name.append(el('span', 'badge acc', 'Think toggle'));
+        else if (m.reasoning === 'always') name.append(el('span', 'badge acc', 'Reasoning'));
+        if (m.premium) name.append(el('span', 'badge', 'Limited'));
+        if (S.settings && S.settings.defaultModel === m.key) name.append(el('span', 'badge', 'Default'));
+        main.append(name, el('div', 'mm-desc', m.desc || ''), el('div', 'mm-engine', m.engine || ''));
+        b.append(main, icon('check', 'mm-check'));
+        b.addEventListener('click', () => {
+          S.model = m;
+          if (S.imageMode) setImageMode(false);
+          closeMenus();
+          renderModelMenu();
+          updateComposer();
+          E.input.focus();
+        });
+        menu.append(b);
+      }
     }
   }
   E.modelBtn.addEventListener('click', (e) => {
@@ -890,6 +913,7 @@
     E.chatMore.setAttribute('aria-expanded', 'false');
     E.plusMenu.hidden = true;
     E.plusBtn.setAttribute('aria-expanded', 'false');
+    if (E.mentionMenu) E.mentionMenu.hidden = true;
     S.menuConv = null;
     for (const b of E.convList.querySelectorAll('.more[aria-expanded=true]')) b.setAttribute('aria-expanded', 'false');
     if (inModel) E.modelBtn.focus();
@@ -927,14 +951,16 @@
       p.addEventListener('click', () => { setImageMode(false); E.input.focus(); });
       box.append(p);
     }
-    if (canThink && S.reason) {
-      const p = el('button', 'mode-pill');
+    if (canThink) {
+      const p = el('button', S.reason ? 'mode-pill' : 'mode-pill off');
       p.type = 'button';
-      p.setAttribute('aria-label', 'Turn off Think longer');
-      p.append(icon('bulb', 'sm'), el('span', '', 'Think'), icon('x', 'sm mp-x'));
+      p.setAttribute('aria-pressed', String(!!S.reason));
+      p.setAttribute('aria-label', S.reason ? 'Turn off Think longer' : 'Turn on Think longer');
+      p.append(icon('bulb', 'sm'), el('span', '', S.reason ? 'Think' : 'Think longer'));
+      if (S.reason) p.append(icon('x', 'sm mp-x'));
       p.addEventListener('click', () => {
-        S.reason = false;
-        lsSet('quanty.reason', '0');
+        S.reason = !S.reason;
+        lsSet('quanty.reason', S.reason ? '1' : '0');
         updateComposer();
         E.input.focus();
       });
@@ -967,12 +993,86 @@
     const ready = S.pending.some((p) => p.key);
     b.disabled = uploading || (S.imageMode ? !text : !text && !ready);
   }
+  // ---------- @ connector mention popover ----------
+  const MENTION_CONNECTORS = [
+    { id: 'quantmail', tag: '@QuantMail', name: 'QuantMail', desc: 'Search, read & draft email', ic: 'share' },
+    { id: 'quantgit', tag: '@QuantGit', name: 'QuantGit', desc: 'Inspect repos, PRs & QuantCode', ic: 'code' },
+    { id: 'quantcooks', tag: '@QuantCooks', name: 'QuantCooks', desc: 'Video timelines & ArtCraft studio', ic: 'play' },
+    { id: 'quantzing', tag: '@QuantZing', name: 'QuantZing', desc: 'Social feed & community ops', ic: 'chats' },
+    { id: 'quantihands', tag: '@QuantiHands', name: 'QuantiHands', desc: 'Paired device & Android automation', ic: 'device' },
+  ];
+  let mentionState = null;
+
+  function findMentionMatch() {
+    const val = E.input.value || '';
+    const pos = typeof E.input.selectionStart === 'number' ? E.input.selectionStart : val.length;
+    const head = val.slice(0, pos);
+    const match = /(^|\s)@([A-Za-z0-9_-]*)$/.exec(head);
+    if (!match) return null;
+    const query = match[2].toLowerCase();
+    const start = pos - match[2].length - 1;
+    const list = MENTION_CONNECTORS.filter((c) => c.id.includes(query) || c.name.toLowerCase().includes(query));
+    return list.length ? { start, end: pos, items: list, idx: 0 } : null;
+  }
+
+  function renderMentionMenu() {
+    const m = E.mentionMenu;
+    if (!m) return;
+    if (!mentionState || !mentionState.items.length) { m.hidden = true; return; }
+    m.textContent = '';
+    m.append(el('div', 'pm-label', 'Mention connector'));
+    mentionState.items.forEach((c, i) => {
+      const b = el('button', 'mention-item' + (i === mentionState.idx ? ' active' : ''));
+      b.type = 'button';
+      b.setAttribute('role', 'option');
+      b.setAttribute('aria-selected', String(i === mentionState.idx));
+      b.append(icon(c.ic, 'sm'), el('span', 'mention-tag', c.tag), el('span', 'mention-desc', c.desc));
+      b.addEventListener('mousedown', (ev) => { ev.preventDefault(); applyMention(c); });
+      m.append(b);
+    });
+    m.hidden = false;
+  }
+
+  function applyMention(c) {
+    if (!mentionState || !c) return;
+    const val = E.input.value || '';
+    const before = val.slice(0, mentionState.start);
+    const after = val.slice(mentionState.end);
+    const insert = c.tag + (after.startsWith(' ') ? '' : ' ');
+    E.input.value = before + insert + after;
+    const caret = before.length + insert.length;
+    mentionState = null;
+    if (E.mentionMenu) E.mentionMenu.hidden = true;
+    autosize();
+    updateSend();
+    E.input.focus();
+    E.input.setSelectionRange(caret, caret);
+  }
+
+  function syncMentionMenu() {
+    if (!E.mentionMenu || S.imageMode) { mentionState = null; if (E.mentionMenu) E.mentionMenu.hidden = true; return; }
+    const next = findMentionMatch();
+    mentionState = next;
+    renderMentionMenu();
+  }
+
   function autosize() {
     E.input.style.height = 'auto';
     E.input.style.height = Math.min(E.input.scrollHeight, 240) + 'px';
   }
-  E.input.addEventListener('input', () => { autosize(); updateSend(); });
+  E.input.addEventListener('input', () => { autosize(); updateSend(); syncMentionMenu(); });
   E.input.addEventListener('keydown', (e) => {
+    if (mentionState && E.mentionMenu && !E.mentionMenu.hidden) {
+      const len = mentionState.items.length;
+      if (e.key === 'ArrowDown') { e.preventDefault(); mentionState.idx = (mentionState.idx + 1) % len; renderMentionMenu(); return; }
+      if (e.key === 'ArrowUp') { e.preventDefault(); mentionState.idx = (mentionState.idx - 1 + len) % len; renderMentionMenu(); return; }
+      if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229)) {
+        e.preventDefault();
+        applyMention(mentionState.items[mentionState.idx]);
+        return;
+      }
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); mentionState = null; E.mentionMenu.hidden = true; return; }
+    }
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229 && !coarse()) {
       e.preventDefault();
       if (!E.sendBtn.disabled && !S.busy) send();
@@ -1922,7 +2022,9 @@
 
   // ---------- settings ----------
   const st = { theme: $('stTheme'), model: $('stModel'), ins: $('stIns'), usage: $('stUsage') };
-  $('userBtn').addEventListener('click', openSettings);
+  $('userBtn').addEventListener('click', () => openSettings('general'));
+  if (E.sbUsageBtn) E.sbUsageBtn.addEventListener('click', () => openSettings('usage'));
+  if (E.sbHandsBtn) E.sbHandsBtn.addEventListener('click', () => openSettings('hands'));
   $('stClose').addEventListener('click', () => E.settings.close());
   E.settings.addEventListener('click', (e) => { if (e.target === E.settings) E.settings.close(); });
   // W18: tabbed Settings. Each section carries data-tab; only the selected tab's sections are shown.
@@ -1952,7 +2054,7 @@
     selectSettingsTab(stTabs[j].dataset.tab, true);
   });
   selectSettingsTab('general', false);
-  function openSettings() {
+  function openSettings(initialTab) {
     closeSidebar();
     const u = S.user || {};
     const name = u.displayName || u.handle || '';
@@ -1971,13 +2073,37 @@
     st.model.value = modelByKey(S.settings.defaultModel) ? S.settings.defaultModel : (S.models[0] && S.models[0].key) || '';
     st.ins.value = S.settings.instructions || '';
     st.usage.textContent = 'Loading…';
-    selectSettingsTab('general', false);
+    const targetTab = typeof initialTab === 'string' && initialTab ? initialTab : 'general';
+    selectSettingsTab(targetTab, false);
     E.settings.showModal();
     loadUsage();
     loadKeys();
     loadConns();
     loadHands();
     loadMemory();
+  }
+  async function loadSidebarStatus() {
+    if (!E.sbStatus || !S.user) return;
+    try {
+      const [uRes, hRes] = await Promise.allSettled([
+        apiJson('/api/usage', { noAuthRedirect: true }),
+        apiJson('/api/hands/overview', { noAuthRedirect: true }),
+      ]);
+      let show = false;
+      if (uRes.status === 'fulfilled' && uRes.value) {
+        const u = uRes.value;
+        const used = (u.used && u.used.messages) || 0;
+        const lim = (u.limits && u.limits.messages) || 0;
+        if (E.sbUsageText) E.sbUsageText.textContent = lim ? `Usage ${used}/${lim}` : `Usage ${used}`;
+        show = true;
+      }
+      if (hRes.status === 'fulfilled' && hRes.value) {
+        const count = Array.isArray(hRes.value.devices) ? hRes.value.devices.length : 0;
+        if (E.sbHandsText) E.sbHandsText.textContent = count ? `Hands · ${count}` : 'Hands';
+        show = true;
+      }
+      if (show) E.sbStatus.hidden = false;
+    } catch { /* non-fatal */ }
   }
   async function loadUsage() {
     try {
@@ -2714,6 +2840,119 @@
       location.replace('/');
     } catch (err) { toast(err.message, true); acct.btn.disabled = !acctMatch(); }
   });
+
+  // ---------- Ctrl/Cmd+K Command & Chat Search Modal ----------
+  let cmdResults = [];
+  let cmdIdx = 0;
+
+  function buildCmdItems(rawQuery) {
+    const q = (rawQuery || '').trim().toLowerCase();
+    const out = [];
+    const pushIf = (section, label, meta, ic, run) => {
+      if (!q || label.toLowerCase().includes(q) || (meta && meta.toLowerCase().includes(q)) || section.toLowerCase().includes(q)) {
+        out.push({ section, label, meta: meta || '', ic, run });
+      }
+    };
+
+    pushIf('Quick Actions', 'New chat', 'Ctrl+Shift+O', 'newchat', () => newChat());
+    pushIf('Quick Actions', 'Hands & Devices', 'Pair Android or Desktop Quanti Hands', 'device', () => openSettings('hands'));
+    pushIf('Quick Actions', 'Connectors', 'QuantMail email integration', 'share', () => openSettings('connectors'));
+    pushIf('Quick Actions', 'Today Usage & Limits', 'View daily quota', 'bulb', () => openSettings('usage'));
+    pushIf('Quick Actions', 'Settings', 'Theme, default model, API keys', 'settings', () => openSettings('general'));
+
+    for (const m of S.models) {
+      const tier = tierForModel(m);
+      const tLabel = tier === 'crust' ? 'Crust' : tier === 'core' ? 'Core' : 'Mantle';
+      pushIf('Switch Model Tier', `Switch to ${tLabel}: ${m.name}`, m.engine || '', 'bulb', () => {
+        S.model = m;
+        if (S.imageMode) setImageMode(false);
+        renderModelMenu();
+        updateComposer();
+        E.input.focus();
+      });
+    }
+
+    for (const p of S.projects) {
+      pushIf('Projects', p.name, 'Filter project chats', 'folder', () => selectProject(p.id));
+    }
+
+    for (const c of S.convs.slice(0, 25)) {
+      pushIf('Chats', c.title || 'New chat', groupOf(c), 'chats', () => openConv(c.id));
+    }
+
+    for (const [label, desc, url] of [
+      ['Open QuantMail', 'quantmail.in · Sovereign Mail & QuantID', 'https://quantmail.in'],
+      ['Open QuantGit', 'git.quantrinity.in · Git & QuantCode', 'https://git.quantrinity.in'],
+      ['Open QuantCooks', 'cooks.quantrinity.in · Video & ArtCraft Studio', 'https://cooks.quantrinity.in'],
+      ['Open QuantZing', 'quantzing.quantrinity.in · Social & Feeds', 'https://quantzing.quantrinity.in'],
+    ]) {
+      pushIf('QuantOS Ecosystem', label, desc, 'share', () => { window.open(url, '_blank', 'noopener,noreferrer'); });
+    }
+
+    return out;
+  }
+
+  function renderCmdList() {
+    if (!E.cmdList) return;
+    cmdResults = buildCmdItems(E.cmdInput ? E.cmdInput.value : '');
+    if (cmdIdx >= cmdResults.length) cmdIdx = Math.max(0, cmdResults.length - 1);
+    E.cmdList.textContent = '';
+    if (!cmdResults.length) {
+      E.cmdList.append(el('div', 'conv-empty', 'No matching chats or commands.'));
+      return;
+    }
+    let lastSec = '';
+    cmdResults.forEach((item, idx) => {
+      if (item.section !== lastSec) {
+        E.cmdList.append(el('div', 'cmd-sec', item.section));
+        lastSec = item.section;
+      }
+      const b = el('button', 'cmd-item' + (idx === cmdIdx ? ' active' : ''));
+      b.type = 'button';
+      b.setAttribute('role', 'option');
+      b.setAttribute('aria-selected', String(idx === cmdIdx));
+      b.append(icon(item.ic, 'sm'), el('span', 'cmd-label', item.label));
+      if (item.meta) b.append(el('span', 'cmd-meta', item.meta));
+      b.addEventListener('click', () => {
+        if (E.cmdDlg && E.cmdDlg.open) E.cmdDlg.close();
+        item.run();
+      });
+      E.cmdList.append(b);
+    });
+  }
+
+  function openCmdDlg() {
+    if (!E.cmdDlg) return;
+    closeMenus();
+    closeSidebar();
+    cmdIdx = 0;
+    if (E.cmdInput) E.cmdInput.value = '';
+    renderCmdList();
+    if (!E.cmdDlg.open) E.cmdDlg.showModal();
+    if (E.cmdInput) E.cmdInput.focus();
+  }
+
+  if (E.cmdInput) {
+    E.cmdInput.addEventListener('input', () => { cmdIdx = 0; renderCmdList(); });
+    E.cmdInput.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        if (cmdResults.length) { cmdIdx = (cmdIdx + 1) % cmdResults.length; renderCmdList(); }
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (cmdResults.length) { cmdIdx = (cmdIdx - 1 + cmdResults.length) % cmdResults.length; renderCmdList(); }
+      } else if (e.key === 'Enter' && !e.isComposing) {
+        e.preventDefault();
+        const picked = cmdResults[cmdIdx];
+        if (picked) {
+          if (E.cmdDlg && E.cmdDlg.open) E.cmdDlg.close();
+          picked.run();
+        }
+      }
+    });
+  }
+  if (E.cmdClose) E.cmdClose.addEventListener('click', () => E.cmdDlg && E.cmdDlg.close());
+  if (E.cmdDlg) E.cmdDlg.addEventListener('click', (e) => { if (e.target === E.cmdDlg) E.cmdDlg.close(); });
 
   // ---------- shortcuts help ----------
   (function renderShortcuts() {

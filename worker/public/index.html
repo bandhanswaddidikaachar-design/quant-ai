@@ -82,6 +82,11 @@
       <a href="https://quantzing.quantrinity.in" target="_blank" rel="noopener">QuantZing</a>
       <a href="https://cooks.quantrinity.in" target="_blank" rel="noopener">QuantCooks</a>
     </nav>
+    <ul class="login-caps" aria-label="Quanty capabilities">
+      <li class="login-cap">Crust · Mantle · Core Tiers</li>
+      <li class="login-cap">Quanti Hands Device Control</li>
+      <li class="login-cap">QuantMail SSO</li>
+    </ul>
   </form>
 </div>
 
@@ -98,6 +103,10 @@
     <div class="proj-head"><span id="projLabel">Projects</span><button id="projNew" class="icon-btn sm" type="button" aria-label="New project" title="New project"><svg class="ic"><use href="#i-plus"/></svg></button></div>
     <div id="projList" class="proj-list" role="group" aria-labelledby="projLabel"></div>
     <nav id="convList" class="conv-list"></nav>
+    <div id="sbStatus" class="sb-status" hidden>
+      <button id="sbUsageBtn" class="sb-stat" type="button" title="Open Usage in Settings"><svg class="ic sm"><use href="#i-bulb"/></svg><span id="sbUsageText">Usage</span></button>
+      <button id="sbHandsBtn" class="sb-stat" type="button" title="Open Hands &amp; Devices"><svg class="ic sm"><use href="#i-device"/></svg><span id="sbHandsText">Hands</span></button>
+    </div>
     <button id="userBtn" class="user-btn" type="button" aria-label="Settings" title="Settings">
       <span id="avatar" class="avatar"></span>
       <span class="user-meta"><span id="userName" class="user-name"></span><span class="user-sub">Settings</span></span>
@@ -153,6 +162,7 @@
       <div id="composer" class="composer">
         <div id="pending" class="pending" hidden></div>
         <textarea id="input" rows="1" placeholder="Message Quanty" aria-label="Message" enterkeyhint="send"></textarea>
+        <div id="mentionMenu" class="menu mention-menu" role="listbox" aria-label="Mention QuantOS connector" hidden></div>
         <div class="comp-row">
           <button id="plusBtn" class="icon-btn" type="button" aria-label="Add files and more" aria-haspopup="menu" aria-expanded="false" aria-controls="plusMenu"><svg class="ic"><use href="#i-plus"/></svg></button>
           <div id="modePills" class="mode-pills"></div>
@@ -372,6 +382,18 @@
       <button id="mdSave" class="btn primary" type="button">Save</button>
     </div>
   </div>
+</dialog>
+
+<dialog id="cmdDlg" class="dialog cmd-dlg" aria-labelledby="cmdTitle">
+  <div class="dlg-head">
+    <h2 id="cmdTitle">Search &amp; Commands</h2>
+    <button id="cmdClose" class="icon-btn" type="button" aria-label="Close"><svg class="ic"><use href="#i-x"/></svg></button>
+  </div>
+  <div class="cmd-search-wrap">
+    <svg class="ic sm"><use href="#i-search"/></svg>
+    <input id="cmdInput" class="cmd-input" type="search" placeholder="Search chats, projects, actions, or QuantOS…" aria-label="Search chats, projects, actions, or QuantOS" autocomplete="off">
+  </div>
+  <div id="cmdList" class="cmd-list" role="listbox" aria-label="Command and search results"></div>
 </dialog>
 
 <div id="lightbox" class="lightbox" hidden>
