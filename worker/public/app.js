@@ -87,9 +87,15 @@
     return (n / 1048576).toFixed(1) + ' MB';
   }
   function mediaUrl(key) { return '/media/' + String(key).split('/').map(encodeURIComponent).join('/'); }
+  const TIER_ALIAS = { crust: 'crust', fast: 'crust', mantle: 'mantle', pro: 'mantle', code: 'mantle', vision: 'mantle', core: 'core', think: 'core', open: 'core' };
   function modelByKey(k) {
-    const bare = typeof k === 'string' ? k.replace(/^quant[iy]-/, '') : k;
-    return S.models.find((m) => m.key === k || m.key === bare) || null;
+    if (typeof k !== 'string' || !k) return null;
+    const raw = k.toLowerCase();
+    const bare = raw.replace(/^quant[iy]-/, '').replace(/^quant-/, '');
+    const direct = S.models.find((m) => m.key === raw || m.key === bare);
+    if (direct) return direct;
+    const tid = TIER_ALIAS[bare];
+    return tid ? (S.models.find((m) => m.key === tid) || null) : null;
   }
   function modelLabel(k) { if (k === 'image') return 'Image'; const m = modelByKey(k); return m ? m.name : ''; }
   function firstName() {
@@ -828,12 +834,12 @@
 
   // ---------- model picker (Crust / Mantle / Core tiers, ADR-026) ----------
   const MODEL_TIERS = [
-    { id: 'crust', label: 'Crust · Fast everyday', keys: new Set(['fast']) },
-    { id: 'mantle', label: 'Mantle · Balanced, Code & Vision', keys: new Set(['pro', 'code', 'vision']) },
-    { id: 'core', label: 'Core · Deep Reasoning & Research', keys: new Set(['think', 'open']) },
+    { id: 'crust', label: 'Crust · Fast everyday', keys: new Set(['crust', 'fast']) },
+    { id: 'mantle', label: 'Mantle · Balanced, Code & Vision', keys: new Set(['mantle', 'pro', 'code', 'vision']) },
+    { id: 'core', label: 'Core · Deep Reasoning & Research', keys: new Set(['core', 'think', 'open']) },
   ];
   function tierForModel(m) {
-    const bare = String((m && m.key) || '').replace(/^quant[iy]-/, '');
+    const bare = String((m && (m.key || m)) || '').replace(/^quant[iy]-/, '').replace(/^quant-/, '');
     for (const t of MODEL_TIERS) if (t.keys.has(bare)) return t.id;
     return 'mantle';
   }
@@ -841,36 +847,29 @@
     E.modelName.textContent = S.imageMode ? 'Quanty Image' : (S.model ? S.model.name : 'Quanty');
     const menu = E.modelMenu;
     menu.textContent = '';
-    const buckets = new Map(MODEL_TIERS.map((t) => [t.id, []]));
-    for (const m of S.models) buckets.get(tierForModel(m)).push(m);
-    for (const tier of MODEL_TIERS) {
-      const group = buckets.get(tier.id);
-      if (!group || !group.length) continue;
-      menu.append(el('div', 'mm-group', tier.label));
-      for (const m of group) {
-        const b = el('button', 'mm-item');
-        b.type = 'button';
-        b.setAttribute('role', 'option');
-        b.setAttribute('aria-selected', String(!S.imageMode && S.model && m.key === S.model.key));
-        const main = el('div', 'mm-main');
-        const name = el('div', 'mm-name', m.name);
-        if (m.vision) name.append(el('span', 'badge', 'Vision'));
-        if (m.reasoning === 'toggle') name.append(el('span', 'badge acc', 'Think toggle'));
-        else if (m.reasoning === 'always') name.append(el('span', 'badge acc', 'Reasoning'));
-        if (m.premium) name.append(el('span', 'badge', 'Limited'));
-        if (S.settings && S.settings.defaultModel === m.key) name.append(el('span', 'badge', 'Default'));
-        main.append(name, el('div', 'mm-desc', m.desc || ''), el('div', 'mm-engine', m.engine || ''));
-        b.append(main, icon('check', 'mm-check'));
-        b.addEventListener('click', () => {
-          S.model = m;
-          if (S.imageMode) setImageMode(false);
-          closeMenus();
-          renderModelMenu();
-          updateComposer();
-          E.input.focus();
-        });
-        menu.append(b);
-      }
+    for (const m of S.models) {
+      const b = el('button', 'mm-item');
+      b.type = 'button';
+      b.setAttribute('role', 'option');
+      b.setAttribute('aria-selected', String(!S.imageMode && S.model && m.key === S.model.key));
+      const main = el('div', 'mm-main');
+      const name = el('div', 'mm-name', m.name);
+      if (m.vision) name.append(el('span', 'badge', 'Vision'));
+      if (m.reasoning === 'toggle') name.append(el('span', 'badge acc', 'Think toggle'));
+      else if (m.reasoning === 'always') name.append(el('span', 'badge acc', 'Reasoning'));
+      if (m.premium) name.append(el('span', 'badge', 'Limited'));
+      if (S.settings && modelByKey(S.settings.defaultModel) && modelByKey(S.settings.defaultModel).key === m.key) name.append(el('span', 'badge', 'Default'));
+      main.append(name, el('div', 'mm-desc', m.desc || ''));
+      b.append(main, icon('check', 'mm-check'));
+      b.addEventListener('click', () => {
+        S.model = m;
+        if (S.imageMode) setImageMode(false);
+        closeMenus();
+        renderModelMenu();
+        updateComposer();
+        E.input.focus();
+      });
+      menu.append(b);
     }
   }
   E.modelBtn.addEventListener('click', (e) => {
@@ -1312,7 +1311,7 @@
       box.append(d);
     }
     const hasImg = S.pending.some((p) => /^image\//.test(p.type));
-    if (hasImg && S.model && !S.model.vision) box.append(el('div', 'note', 'Replies about images come from Quanty Fast, which can see images.'));
+    if (hasImg && S.model && !S.model.vision) box.append(el('div', 'note', 'Replies about images come from Crust, which can see images.'));
     box.hidden = !box.childNodes.length;
   }
 
@@ -2070,7 +2069,8 @@
       o.value = m.key;
       st.model.append(o);
     }
-    st.model.value = modelByKey(S.settings.defaultModel) ? S.settings.defaultModel : (S.models[0] && S.models[0].key) || '';
+    const dm = modelByKey(S.settings.defaultModel);
+    st.model.value = dm ? dm.key : ((S.models[0] && S.models[0].key) || '');
     st.ins.value = S.settings.instructions || '';
     st.usage.textContent = 'Loading…';
     const targetTab = typeof initialTab === 'string' && initialTab ? initialTab : 'general';
@@ -2109,7 +2109,7 @@
     try {
       const u = await apiJson('/api/usage');
       st.usage.textContent = '';
-      const rows = [['Messages', 'messages'], ['Quanty Think', 'think'], ['Images', 'images'], ['Voice', 'voice'], ['Compute', 'compute']];
+      const rows = [['Messages', 'messages'], ['Core', 'think'], ['Images', 'images'], ['Voice', 'voice'], ['Compute', 'compute']];
       for (const [label, k] of rows) {
         const used = (u.used && u.used[k]) || 0;
         const lim = (u.limits && u.limits[k]) || 0;
@@ -2861,9 +2861,8 @@
     pushIf('Quick Actions', 'Settings', 'Theme, default model, API keys', 'settings', () => openSettings('general'));
 
     for (const m of S.models) {
-      const tier = tierForModel(m);
-      const tLabel = tier === 'crust' ? 'Crust' : tier === 'core' ? 'Core' : 'Mantle';
-      pushIf('Switch Model Tier', `Switch to ${tLabel}: ${m.name}`, m.engine || '', 'bulb', () => {
+      const tLabel = m.name || (tierForModel(m) === 'crust' ? 'Crust' : tierForModel(m) === 'core' ? 'Core' : 'Mantle');
+      pushIf('Switch Model Tier', `Switch to ${tLabel}`, m.desc || '', 'bulb', () => {
         S.model = m;
         if (S.imageMode) setImageMode(false);
         renderModelMenu();

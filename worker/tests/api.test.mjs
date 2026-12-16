@@ -229,9 +229,13 @@ test('GET /v1/models and /v1/models/:id', async () => {
   assert.ok(res.headers.get('x-request-id'));
   const list = await res.json();
   assert.equal(list.object, 'list');
-  assert.deepEqual(list.data.map((m) => m.id), ['quanty-pro', 'quanty-fast', 'quanty-think', 'quanty-code', 'quanty-open', 'quanty-vision']);
+  assert.deepEqual(list.data.map((m) => m.id), ['quant-crust', 'quant-mantle', 'quant-core']);
   for (const m of list.data) assert.deepEqual(Object.keys(m).sort(), ['created', 'id', 'object', 'owned_by']);
+  assert.ok(!/deepseek|llama|glm|qwen|gpt-oss|gemma|@cf\//i.test(JSON.stringify(list)), 'no upstream model names in /v1/models');
 
+  const tier = await t.v1(key, '/v1/models/quant-crust');
+  assert.equal(tier.status, 200);
+  assert.equal((await tier.json()).id, 'quant-crust');
   const one = await t.v1(key, '/v1/models/quanty-think');
   assert.equal(one.status, 200);
   assert.equal((await one.json()).id, 'quanty-think');
@@ -240,6 +244,42 @@ test('GET /v1/models and /v1/models/:id', async () => {
     assert.equal(r.status, 404);
     assert.equal((await r.json()).error.code, 'model_not_found');
   }
+});
+
+test('Crust/Mantle/Core tiers map to internal models and hide engine names', async () => {
+  const t = setup();
+  const alice = t.addUser('alice');
+  const { key } = await t.newKey(alice);
+  const masked = /deepseek|llama|glm|qwen|gpt-oss|gemma|@cf\//i;
+  const cases = [
+    ['quant-crust', '@cf/meta/llama-4-scout-17b-16e-instruct'],
+    ['quant-mantle', '@cf/deepseek-ai/deepseek-v4.1-flash-1017'],
+    ['quant-core', '@cf/zai-org/glm-5.3'],
+  ];
+  for (const [model, upstream] of cases) {
+    const one = await t.v1(key, '/v1/models/' + model);
+    assert.equal(one.status, 200, model);
+    const obj = await one.json();
+    assert.equal(obj.id, model);
+    assert.ok(!masked.test(JSON.stringify(obj)), model + ' masked');
+    const res = await t.v1(key, '/v1/chat/completions', { body: chatBody({ model }) });
+    assert.equal(res.status, 200, model);
+    const body = await res.json();
+    assert.equal(body.model, model);
+    assert.equal(t.AI.calls.at(-1).id, upstream, model + ' upstream');
+    assert.ok(!masked.test(JSON.stringify(body)), model + ' response masked');
+  }
+  // Mantle follows Pro's thinking toggle; Core uses the premium counter.
+  await t.v1(key, '/v1/chat/completions', { body: chatBody({ model: 'quant-mantle', reasoning_effort: 'high' }) });
+  assert.deepEqual(t.AI.calls.at(-1).params.chat_template_kwargs, { thinking: true });
+  assert.equal(t.counter(`u:alice:${today()}:premium`), 1);
+
+  const mr = await t.api(alice, '/api/models');
+  assert.equal(mr.status, 200);
+  const models = (await mr.json()).models;
+  assert.deepEqual(models.map((m) => m.key), ['crust', 'mantle', 'core']);
+  assert.deepEqual(models.map((m) => m.name), ['Crust', 'Mantle', 'Core']);
+  assert.ok(!masked.test(JSON.stringify(models)), 'web model list masked');
 });
 
 test('unknown /v1 path is 404 and wrong method is 405', async () => {
