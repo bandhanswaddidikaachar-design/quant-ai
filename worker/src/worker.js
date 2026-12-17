@@ -2235,6 +2235,47 @@ async function adminStats(env) {
   }, 200, { 'x-robots-tag': 'noindex, nofollow' });
 }
 
+// Constant-time equality over fixed-length SHA-256 digests (never === on secrets).
+async function safeEqual(a, b) {
+  const ha = await sha256hex(String(a));
+  const hb = await sha256hex(String(b));
+  let diff = 0;
+  for (let i = 0; i < ha.length; i++) diff |= ha.charCodeAt(i) ^ hb.charCodeAt(i);
+  return diff === 0;
+}
+
+// Service token for the ops gateway (QUANTY_OPS_TOKEN secret). Unset/empty means no token auth.
+async function hasServiceToken(req, env) {
+  const expected = typeof env.QUANTY_OPS_TOKEN === 'string' ? env.QUANTY_OPS_TOKEN : '';
+  if (!expected) return false;
+  const h = (req.headers.get('authorization') || '').slice(0, 512).trim();
+  const m = /^Bearer\s+(\S+)$/i.exec(h);
+  if (!m) return false;
+  return safeEqual(m[1], expected);
+}
+
+// GET /admin/users?limit=50 — read-only user directory for the QuantAdmin ops gateway.
+// Auth: service Bearer token (no cookie needed) OR the existing admin session.
+async function adminUsers(req, env, url) {
+  const ok = (await hasServiceToken(req, env)) || isAdmin(env, await getUser(req, env));
+  if (!ok) return json({ error: 'unauthorized' }, 401, { 'x-robots-tag': 'noindex, nofollow' });
+  const raw = url.searchParams.get('limit');
+  const n = raw !== null && /^\d+$/.test(raw) ? Number(raw) : NaN;
+  const limit = Number.isFinite(n) && n > 0 ? Math.min(n, 200) : 50;
+  const { results } = await env.DB.prepare(`SELECT u.id, u.handle, u.email, u.display_name, u.created_at,
+      (SELECT COUNT(*) FROM api_keys k WHERE k.user_id = u.id AND k.revoked_at IS NULL) AS api_keys
+    FROM users u ORDER BY u.created_at DESC LIMIT ?1`).bind(limit).all();
+  const users = results.map((u) => ({
+    id: u.id,
+    handle: u.handle,
+    email: u.email,
+    display_name: u.display_name,
+    created_at: u.created_at,
+    api_keys: Number(u.api_keys) || 0,
+  }));
+  return json({ users }, 200, { 'x-robots-tag': 'noindex, nofollow' });
+}
+
 // ---------- router ----------
 async function handle(req, env, ctx) {
   const url = new URL(req.url);
@@ -2244,6 +2285,7 @@ async function handle(req, env, ctx) {
   if (path === '/health') return json({ ok: true, service: 'quanti-ai', build: __BUILD });
   if (path === '/auth/callback' && method === 'GET') return oidcCallback(req, env, url);
   if (path === '/v1' || path.startsWith('/v1/')) return handleV1(req, env, ctx, url);
+  if (path === '/admin/users' && method === 'GET') return adminUsers(req, env, url);
 
   if (!path.startsWith('/api/') && !path.startsWith('/media/')) {
     if (method !== 'GET' && method !== 'HEAD') return fail(405, 'METHOD', 'Method not allowed');
