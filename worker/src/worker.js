@@ -2276,6 +2276,80 @@ async function adminUsers(req, env, url) {
   return json({ users }, 200, { 'x-robots-tag': 'noindex, nofollow' });
 }
 
+function adminKeyView(r) {
+  return {
+    id: r.id,
+    name: r.name,
+    prefix: r.prefix,
+    created_at: r.created_at,
+    last_used_at: r.last_used_at ?? null,
+    revoked: r.revoked_at !== null && r.revoked_at !== undefined,
+  };
+}
+
+function adminJson(data, status = 200) {
+  return json(data, status, { 'x-robots-tag': 'noindex, nofollow' });
+}
+
+// /admin/users/:id/keys and /admin/users/:id/keys/:keyId — QuantAdmin key management.
+// Auth: service Bearer token (QUANTY_OPS_TOKEN) OR the existing admin session.
+// Admin-issued keys share the same MAX_ACTIVE_KEYS (10) active cap as self-service keys
+// but bypass the per-user daily creation rate limit. Raw keys are returned once on create
+// and never listed, logged or stored in plaintext.
+async function adminUserKeys(req, env, method, rawUserId, rawKeyId) {
+  const ok = (await hasServiceToken(req, env)) || isAdmin(env, await getUser(req, env));
+  if (!ok) return adminJson({ error: 'unauthorized' }, 401);
+  let userId, keyId = null;
+  try {
+    userId = decodeURIComponent(rawUserId);
+    if (rawKeyId !== undefined) keyId = decodeURIComponent(rawKeyId);
+  } catch {
+    return adminJson({ error: 'not_found' }, 404);
+  }
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(userId) || (keyId !== null && !/^[A-Za-z0-9_-]{1,64}$/.test(keyId))) {
+    return adminJson({ error: 'not_found' }, 404);
+  }
+  const user = await env.DB.prepare('SELECT id FROM users WHERE id = ?1').bind(userId).first();
+  if (!user) return adminJson({ error: 'not_found' }, 404);
+
+  if (keyId === null) {
+    if (method === 'GET') {
+      const { results } = await env.DB.prepare(
+        'SELECT id, name, prefix, created_at, last_used_at, revoked_at FROM api_keys WHERE user_id = ?1 ORDER BY created_at DESC, rowid DESC',
+      ).bind(userId).all();
+      return adminJson({ keys: results.map(adminKeyView) });
+    }
+    if (method === 'POST') {
+      const b = await readJson(req, 4000);
+      let name = 'admin-issued';
+      if (b.name !== undefined && b.name !== null) {
+        if (typeof b.name !== 'string') return fail(400, 'INVALID_NAME', 'Key name must be a string.');
+        const cleaned = b.name.replace(/\s+/g, ' ').trim();
+        if (cleaned.length > 64) return fail(400, 'INVALID_NAME', 'Key name must be 1-64 characters.');
+        if (cleaned.length > 0) name = cleaned;
+      }
+      const key = 'qk_live_' + b64url(crypto.getRandomValues(new Uint8Array(32)));
+      const id = rid('k_').slice(0, 26);
+      const prefix = key.slice(0, 12);
+      const t = now();
+      const r = await env.DB.prepare(`INSERT INTO api_keys (id, user_id, name, prefix, key_hash, created_at)
+          SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE (SELECT COUNT(*) FROM api_keys WHERE user_id = ?2 AND revoked_at IS NULL) < ?7`)
+        .bind(id, userId, name, prefix, await sha256hex(key), t, MAX_ACTIVE_KEYS).run();
+      if (!r || !r.meta || !r.meta.changes) return fail(409, 'KEY_LIMIT', `You can have up to ${MAX_ACTIVE_KEYS} active API keys. Revoke one first.`);
+      return adminJson({ id, name, prefix, key }, 201);
+    }
+    return adminJson({ error: 'method_not_allowed' }, 405);
+  }
+
+  if (method === 'DELETE') {
+    const r = await env.DB.prepare('UPDATE api_keys SET revoked_at = ?1 WHERE id = ?2 AND user_id = ?3 AND revoked_at IS NULL')
+      .bind(now(), keyId, userId).run();
+    if (!r || !r.meta || !r.meta.changes) return adminJson({ error: 'not_found' }, 404);
+    return adminJson({ ok: true });
+  }
+  return adminJson({ error: 'method_not_allowed' }, 405);
+}
+
 // ---------- router ----------
 async function handle(req, env, ctx) {
   const url = new URL(req.url);
@@ -2286,6 +2360,8 @@ async function handle(req, env, ctx) {
   if (path === '/auth/callback' && method === 'GET') return oidcCallback(req, env, url);
   if (path === '/v1' || path.startsWith('/v1/')) return handleV1(req, env, ctx, url);
   if (path === '/admin/users' && method === 'GET') return adminUsers(req, env, url);
+  const adminKeysMatch = /^\/admin\/users\/([^/]+)\/keys(?:\/([^/]+))?$/.exec(path);
+  if (adminKeysMatch) return adminUserKeys(req, env, method, adminKeysMatch[1], adminKeysMatch[2]);
 
   if (!path.startsWith('/api/') && !path.startsWith('/media/')) {
     if (method !== 'GET' && method !== 'HEAD') return fail(405, 'METHOD', 'Method not allowed');
