@@ -2255,7 +2255,14 @@ async function handle(req, env, ctx) {
       const r = serveAsset(req, path, url);
       if (r) return r;
     }
-    if (path === '/' || path.startsWith('/c/') || path === '/index.html') return serveAsset(req, '/index.html', url);
+    if (path === '/' || path.startsWith('/c/') || path === '/index.html') {
+      // One Quanty: the Quanty app at quanty.quantrinity.in is the single AI front door.
+      // This worker stays its API (v1, auth, admin) — send browsers to the app.
+      return new Response(null, {
+        status: 302,
+        headers: securityHeaders({ location: 'https://quanty.quantrinity.in/', 'cache-control': 'public, max-age=300' }),
+      });
+    }
     return plainNotFound();
   }
 
