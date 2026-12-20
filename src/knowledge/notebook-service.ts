@@ -65,6 +65,18 @@ interface StoredNotebook {
   readonly derivedCache: Map<string, unknown>;
 }
 
+export interface PersistedNotebookState {
+  readonly notebookId: string;
+  readonly scope: NotebookScope;
+  readonly freshnessTtlMs: number;
+  readonly docs: readonly NotebookSourceDoc[];
+}
+
+export interface NotebookStatePersistence {
+  load(): readonly PersistedNotebookState[];
+  save(notebooks: readonly PersistedNotebookState[]): void;
+}
+
 function publicScope(scope: NotebookScope): NotebookScope {
   return Object.freeze({ ...scope });
 }
@@ -78,9 +90,53 @@ function publicScope(scope: NotebookScope): NotebookScope {
 export class KnowledgeNotebookService {
   private readonly notebooks = new Map<string, StoredNotebook>();
   private readonly now: () => number;
+  private readonly persistence?: NotebookStatePersistence;
 
-  constructor(options: { now?: () => number } = {}) {
+  constructor(options: { now?: () => number; persistence?: NotebookStatePersistence } = {}) {
     this.now = options.now ?? (() => Date.now());
+    this.persistence = options.persistence;
+    for (const persisted of this.persistence?.load() ?? []) {
+      if (
+        persisted === null ||
+        typeof persisted !== 'object' ||
+        typeof persisted.notebookId !== 'string' ||
+        persisted.scope === null ||
+        typeof persisted.scope !== 'object' ||
+        typeof persisted.scope.tenantId !== 'string' ||
+        typeof persisted.scope.userId !== 'string' ||
+        typeof persisted.scope.workspaceId !== 'string'
+      ) {
+        throw new KnowledgeError('INVALID_SCOPE', 'Persisted notebook state is invalid');
+      }
+      const docs = new Map<string, NotebookSourceDoc>();
+      for (const doc of Array.isArray(persisted.docs) ? persisted.docs : []) {
+        if (doc !== null && typeof doc === 'object' && typeof doc.docId === 'string') {
+          docs.set(doc.docId, doc);
+        }
+      }
+      this.notebooks.set(this.keyOf(persisted.scope.tenantId, persisted.notebookId), {
+        notebookId: persisted.notebookId,
+        scope: persisted.scope,
+        freshnessTtlMs:
+          typeof persisted.freshnessTtlMs === 'number' && Number.isFinite(persisted.freshnessTtlMs)
+            ? persisted.freshnessTtlMs
+            : 7 * 24 * 60 * 60 * 1000,
+        docs,
+        derivedCache: new Map(),
+      });
+    }
+  }
+
+  private persist(): void {
+    if (this.persistence === undefined) return;
+    this.persistence.save(
+      [...this.notebooks.values()].map((nb) => ({
+        notebookId: nb.notebookId,
+        scope: nb.scope,
+        freshnessTtlMs: nb.freshnessTtlMs,
+        docs: [...nb.docs.values()],
+      })),
+    );
   }
 
   private keyOf(tenantId: string, notebookId: string): string {
@@ -105,6 +161,7 @@ export class KnowledgeNotebookService {
       docs: new Map(),
       derivedCache: new Map(),
     });
+    this.persist();
     return params.notebookId;
   }
 
@@ -127,6 +184,7 @@ export class KnowledgeNotebookService {
     const nb = this.assertAccess(notebookId, caller);
     nb.docs.set(doc.docId, doc);
     nb.derivedCache.clear();
+    this.persist();
   }
 
   query(notebookId: string, caller: NotebookCaller, term: string): {
@@ -202,6 +260,7 @@ export class KnowledgeNotebookService {
     const nb = this.assertAccess(notebookId, caller);
     const removed = nb.docs.delete(docId);
     nb.derivedCache.clear();
+    if (removed) this.persist();
     return removed;
   }
 

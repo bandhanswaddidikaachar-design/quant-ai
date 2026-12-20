@@ -655,6 +655,20 @@ export interface TicketExpectation {
   readonly payloadDigestSha256?: string;
 }
 
+export interface FreeFallTicketServiceState {
+  readonly pending: readonly ApprovalTicket[];
+  readonly runTickets: Readonly<Record<string, readonly string[]>>;
+  readonly consumed: readonly string[];
+  readonly consumedNonces: readonly string[];
+  readonly revoked: readonly string[];
+  readonly revokedRuns: readonly string[];
+}
+
+export interface FreeFallTicketPersistence {
+  load(): FreeFallTicketServiceState | undefined;
+  save(state: FreeFallTicketServiceState): void;
+}
+
 export interface FreeFallApprovalTicketServiceOptions {
   /** Map of keyId -> HMAC secret (supports rotation). */
   readonly keys?: Readonly<Record<string, string | Buffer>>;
@@ -664,6 +678,8 @@ export interface FreeFallApprovalTicketServiceOptions {
   readonly now?: () => number;
   readonly defaultTtlMs?: number;
   readonly maxTtlMs?: number;
+  /** Optional durable backing for pending/consumed/nonces/revocations. */
+  readonly persistence?: FreeFallTicketPersistence;
 }
 
 function computeTicketSignature(key: Buffer, ticket: ApprovalTicket): string {
@@ -773,9 +789,11 @@ export class FreeFallApprovalTicketService {
   private readonly consumedNonces = new Set<string>();
   private readonly revoked = new Set<string>();
   private readonly revokedRuns = new Set<string>();
+  private readonly persistence?: FreeFallTicketPersistence;
 
   constructor(options: FreeFallApprovalTicketServiceOptions = {}) {
     this.now = options.now ?? (() => Date.now());
+    this.persistence = options.persistence;
     this.defaultTtlMs = options.defaultTtlMs ?? DEFAULT_TICKET_TTL_MS;
     this.maxTtlMs = options.maxTtlMs ?? MAX_TICKET_TTL_MS;
     if (!isFiniteNumber(this.defaultTtlMs) || this.defaultTtlMs <= 0) {
@@ -815,6 +833,54 @@ export class FreeFallApprovalTicketService {
       throw new FreeFallError('TICKET_INVALID', 'activeKeyId is not present in keys', 400);
     }
     this.activeKeyId = requestedActive;
+    const restored = this.persistence?.load();
+    if (restored !== undefined) this.restoreState(restored);
+  }
+
+  private restoreState(state: FreeFallTicketServiceState): void {
+    if (state === null || typeof state !== 'object') return;
+    for (const ticket of Array.isArray(state.pending) ? state.pending : []) {
+      if (isPlainRecord(ticket) && isNonEmptyString(ticket.ticketId)) {
+        this.pending.set(ticket.ticketId, ticket as unknown as ApprovalTicket);
+      }
+    }
+    if (isPlainRecord(state.runTickets)) {
+      for (const [runId, ids] of Object.entries(state.runTickets)) {
+        if (!isNonEmptyString(runId) || !Array.isArray(ids)) continue;
+        const set = new Set<string>();
+        for (const id of ids) if (isNonEmptyString(id)) set.add(id);
+        this.runTickets.set(runId, set);
+      }
+    }
+    for (const id of Array.isArray(state.consumed) ? state.consumed : []) {
+      if (isNonEmptyString(id)) this.consumed.add(id);
+    }
+    for (const nonce of Array.isArray(state.consumedNonces) ? state.consumedNonces : []) {
+      if (isNonEmptyString(nonce)) this.consumedNonces.add(nonce);
+    }
+    for (const id of Array.isArray(state.revoked) ? state.revoked : []) {
+      if (isNonEmptyString(id)) this.revoked.add(id);
+    }
+    for (const runId of Array.isArray(state.revokedRuns) ? state.revokedRuns : []) {
+      if (isNonEmptyString(runId)) this.revokedRuns.add(runId);
+    }
+  }
+
+  private snapshotState(): FreeFallTicketServiceState {
+    const runTickets: Record<string, readonly string[]> = {};
+    for (const [runId, ids] of this.runTickets) runTickets[runId] = [...ids];
+    return {
+      pending: [...this.pending.values()],
+      runTickets,
+      consumed: [...this.consumed],
+      consumedNonces: [...this.consumedNonces],
+      revoked: [...this.revoked],
+      revokedRuns: [...this.revokedRuns],
+    };
+  }
+
+  private persistState(): void {
+    this.persistence?.save(this.snapshotState());
   }
 
   public static digestPayload(payload: unknown): string {
@@ -917,6 +983,7 @@ export class FreeFallApprovalTicketService {
       this.runTickets.set(ticket.runId, runSet);
     }
     runSet.add(ticket.ticketId);
+    this.persistState();
     return ticket;
   }
 
@@ -974,6 +1041,7 @@ export class FreeFallApprovalTicketService {
     this.pending.delete(ticket.ticketId);
     this.consumed.add(ticket.ticketId);
     this.consumedNonces.add(ticket.nonce);
+    this.persistState();
     return ticket;
   }
 
@@ -982,6 +1050,7 @@ export class FreeFallApprovalTicketService {
     this.pending.delete(ticketId);
     const existed = this.revoked.has(ticketId) || this.runTicketsHas(ticketId);
     this.revoked.add(ticketId);
+    this.persistState();
     return existed;
   }
 
@@ -990,13 +1059,17 @@ export class FreeFallApprovalTicketService {
     if (!isNonEmptyString(runId)) return 0;
     this.revokedRuns.add(runId);
     const ids = this.runTickets.get(runId);
-    if (ids === undefined) return 0;
+    if (ids === undefined) {
+      this.persistState();
+      return 0;
+    }
     let count = 0;
     for (const id of ids) {
       this.pending.delete(id);
       this.revoked.add(id);
       count += 1;
     }
+    this.persistState();
     return count;
   }
 

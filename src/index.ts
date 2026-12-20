@@ -84,3 +84,4 @@ export * from './muse/index.js';
 export * from './freefall/index.js';
 export * from './freefall/http-routes.js';
 export * from './session-auth.js';
+export * from './persistence.js';

@@ -42,10 +42,11 @@ import {
   type RiskClass,
   type RunStatus,
 } from './contracts.js';
-import { FreeFallRunCore, isTerminalRunStatus } from './budget.js';
+import { FreeFallRunCore, isTerminalRunStatus, type FreeFallRunCoreSnapshot } from './budget.js';
 import {
   FreeFallApprovalTicketService,
   PolicyGate,
+  type FreeFallTicketPersistence,
   type GateDecision,
   type PolicyTarget,
   type PolicyTargetKind,
@@ -84,6 +85,24 @@ export const DEFAULT_FREEFALL_TOOL_MANIFESTS: readonly ToolManifest[] = Object.f
   Object.freeze({ toolName: 'http.fetch', risk: 'read' as const, actionKind: 'read' as const }),
 ]);
 
+export interface PersistedFreeFallRunState {
+  readonly runId: string;
+  readonly tenantId: string;
+  readonly ownerId: string;
+  readonly goal: string;
+  readonly dropZone: DropZone;
+  readonly tier: PermissionTier;
+  readonly modelTier: ModelTier;
+  readonly caps: FreeFallBudgetCaps;
+  readonly createdAt: number;
+  readonly core: FreeFallRunCoreSnapshot;
+}
+
+export interface FreeFallRunPersistence {
+  list(): readonly PersistedFreeFallRunState[];
+  save(run: PersistedFreeFallRunState): void;
+}
+
 export interface FreeFallHttpRoutesOptions {
   readonly now?: () => number;
   readonly ticketSecret?: string | Buffer;
@@ -93,6 +112,10 @@ export interface FreeFallHttpRoutesOptions {
   readonly maxTicketTtlMs?: number;
   /** Tracked SSE responses so server.close() can end them. */
   readonly sseConnections?: Set<ServerResponse>;
+  /** Durable run/blackbox storage. */
+  readonly runPersistence?: FreeFallRunPersistence;
+  /** Durable ticket pending/consumed/nonces/revocations storage. */
+  readonly ticketPersistence?: FreeFallTicketPersistence;
 }
 
 export interface FreeFallRouteContext {
@@ -285,6 +308,7 @@ export function createFreeFallHttpRoutes(options: FreeFallHttpRoutesOptions = {}
     signingKey: ticketSecret,
     activeKeyId: 'k1',
     now: nowMs,
+    ...(options.ticketPersistence !== undefined ? { persistence: options.ticketPersistence } : {}),
     ...(options.defaultTicketTtlMs !== undefined ? { defaultTtlMs: options.defaultTicketTtlMs } : {}),
     ...(options.maxTicketTtlMs !== undefined ? { maxTtlMs: options.maxTicketTtlMs } : {}),
   });
@@ -296,6 +320,67 @@ export function createFreeFallHttpRoutes(options: FreeFallHttpRoutesOptions = {}
 
   const runs = new Map<string, StoredRun>();
   const sseCleanups = new Set<() => void>();
+
+  function persistRun(stored: StoredRun): void {
+    options.runPersistence?.save({
+      runId: stored.runId,
+      tenantId: stored.tenantId,
+      ownerId: stored.ownerId,
+      goal: stored.goal,
+      dropZone: stored.dropZone,
+      tier: stored.tier,
+      modelTier: stored.modelTier,
+      caps: stored.caps,
+      createdAt: stored.createdAt,
+      core: stored.core.snapshot(),
+    });
+  }
+
+  function restoreRun(persisted: PersistedFreeFallRunState): StoredRun {
+    if (persisted === null || typeof persisted !== 'object') {
+      throw new FreeFallError('INVALID_CONTRACT', 'Persisted FreeFall run is malformed', 500);
+    }
+    const run = validateFreeFallRun({
+      runId: persisted.runId,
+      tenantId: persisted.tenantId,
+      ownerId: persisted.ownerId,
+      goal: persisted.goal,
+      dropZone: persisted.dropZone,
+      tier: persisted.tier,
+      modelTier: persisted.modelTier,
+      status: persisted.core?.state,
+      caps: persisted.caps,
+      createdAt: persisted.createdAt,
+    });
+    const core = new FreeFallRunCore({
+      runId: run.runId,
+      tenantId: run.tenantId,
+      ownerId: run.ownerId,
+      caps: run.caps,
+      now: nowMs,
+      ticketRevoker: tickets,
+      restore: persisted.core,
+    });
+    return {
+      runId: run.runId,
+      tenantId: run.tenantId,
+      ownerId: run.ownerId,
+      goal: run.goal,
+      dropZone: run.dropZone,
+      tier: run.tier,
+      modelTier: run.modelTier,
+      caps: run.caps,
+      createdAt: run.createdAt,
+      core,
+      subscribers: new Set(),
+      published: core.events().length,
+    };
+  }
+
+  for (const persisted of options.runPersistence?.list() ?? []) {
+    const restored = restoreRun(persisted);
+    runs.set(restored.runId, restored);
+  }
 
   function publishEvents(stored: StoredRun): void {
     const events = stored.core.events();
@@ -537,6 +622,7 @@ export function createFreeFallHttpRoutes(options: FreeFallHttpRoutesOptions = {}
         core.start();
       }
       publishEvents(stored);
+      persistRun(stored);
       sendJson(res, 201, { run: runSnapshot(stored) });
       return true;
     }
@@ -773,6 +859,7 @@ export function createFreeFallHttpRoutes(options: FreeFallHttpRoutesOptions = {}
         }
       } finally {
         publishEvents(stored);
+        persistRun(stored);
       }
       sendJson(res, 200, { run: runSnapshot(stored), ...extra });
       return true;

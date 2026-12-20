@@ -43,6 +43,7 @@ import {
   type OpenClawDaemonOptions,
 } from './openclaw-daemon.js';
 import { renderQuantAiHtml } from './quant-ai-ui.js';
+import { QuantAiDataStore } from './persistence.js';
 import { resolveSafePath } from './tools/safety/index.js';
 import { compactSession, RuntimeContractError, type SessionMessage } from './runtime/contracts.js';
 import { KnowledgeError, KnowledgeNotebookService, type NotebookCaller, type NotebookSourceDoc } from './knowledge/notebook-service.js';
@@ -185,6 +186,10 @@ export interface QuantAiServerOptions {
   readonly councilInvoke?: CouncilInvoke;
   /** Injectable Free Fall ticket signing secret (defaults to env / per-process key). */
   readonly freefallTicketSecret?: string | Buffer;
+  /** Durable data directory (defaults to env QUANT_AI_DATA_DIR; empty -> in-memory). */
+  readonly dataDir?: string;
+  /** Injectable durable store (takes precedence over dataDir). */
+  readonly dataStore?: QuantAiDataStore;
 }
 
 export interface QuantAiMuseServices {
@@ -203,6 +208,7 @@ export interface QuantAiServerInstance {
   readonly daemon: OpenClawDaemon;
   readonly orchestrator: QuantyMcpOrchestrator;
   readonly muse: QuantAiMuseServices;
+  readonly dataStore: QuantAiDataStore;
   listen(port?: number, host?: string): Promise<{ port: number; host: string; url: string }>;
   close(): Promise<void>;
 }
@@ -364,6 +370,9 @@ function buildNotebookCaller(
 
 export function createQuantAiServer(options: QuantAiServerOptions = {}): QuantAiServerInstance {
   const now = options.now ?? (() => new Date());
+  const dataStore =
+    options.dataStore ??
+    new QuantAiDataStore(options.dataDir !== undefined ? { dataDir: options.dataDir } : {});
   const brain =
     options.brain ??
     new HermesMemoryAndSkills({
@@ -387,7 +396,10 @@ export function createQuantAiServer(options: QuantAiServerOptions = {}): QuantAi
       approvalTtlMs: options.approvalTtlMs,
       signingSecret: options.signingSecret,
     });
-  const knowledge = new KnowledgeNotebookService({ now: () => now().getTime() });
+  const knowledge = new KnowledgeNotebookService({
+    now: () => now().getTime(),
+    persistence: dataStore.notebookPersistence(),
+  });
   const operator = new QuantOperatorController({ now: () => now().getTime() });
 
   // ---------------------------------------------------------------------------
@@ -423,6 +435,8 @@ export function createQuantAiServer(options: QuantAiServerOptions = {}): QuantAi
   const freefall = createFreeFallHttpRoutes({
     now: () => now().getTime(),
     sseConnections: freefallSseConnections,
+    runPersistence: dataStore.freeFallRunPersistence(),
+    ticketPersistence: dataStore.freeFallTicketPersistence(),
     ...(options.freefallTicketSecret !== undefined ? { ticketSecret: options.freefallTicketSecret } : {}),
   });
 
@@ -1268,7 +1282,8 @@ export function createQuantAiServer(options: QuantAiServerOptions = {}): QuantAi
     daemon,
     orchestrator,
     muse,
-    listen(port = Number(process.env.PORT ?? 4240), host = '127.0.0.1') {
+    dataStore,
+    listen(port = resolveDefaultPort(), host = '127.0.0.1') {
       return new Promise((resolve, reject) => {
         server.once('error', reject);
         server.listen(port, host, () => {
@@ -1304,14 +1319,26 @@ export function createQuantAiServer(options: QuantAiServerOptions = {}): QuantAi
       freefallSseConnections.clear();
       return new Promise((resolve, reject) => {
         if (!server.listening) {
+          dataStore.close();
           resolve();
           return;
         }
-        server.close((err) => (err ? reject(err) : resolve()));
+        server.close((err) => {
+          dataStore.close();
+          if (err) reject(err);
+          else resolve();
+        });
         server.closeAllConnections?.();
       });
     },
   };
+}
+
+function resolveDefaultPort(): number {
+  const raw = process.env.QUANT_AI_PORT?.trim() || process.env.PORT?.trim() || '';
+  if (raw.length === 0) return 9130;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 9130;
 }
 
 const isDirectMain =
@@ -1324,9 +1351,24 @@ if (isDirectMain) {
     .listen()
     .then(({ url }) => {
       console.log(`[quant-ai] Quanty Personal AI OS listening on ${url}`);
+      const shutdown = (): void => {
+        app
+          .close()
+          .catch(() => undefined)
+          .finally(() => {
+            process.exit(0);
+          });
+      };
+      process.once('SIGTERM', shutdown);
+      process.once('SIGINT', shutdown);
     })
     .catch((err) => {
       console.error('[quant-ai] failed to start:', err);
+      try {
+        app.dataStore.close();
+      } catch {
+        // Already closed.
+      }
       process.exitCode = 1;
     });
 }

@@ -58,6 +58,13 @@ export interface BudgetWatchdogOptions {
   readonly now?: () => number;
 }
 
+export interface BudgetWatchdogState {
+  readonly tokens: number;
+  readonly spendUsd: number;
+  readonly steps: number;
+  readonly startedAt: number | null;
+}
+
 export class BudgetWatchdog {
   public readonly caps: FreeFallBudgetCaps;
   private readonly now: () => number;
@@ -85,6 +92,38 @@ export class BudgetWatchdog {
 
   public isStarted(): boolean {
     return this.startedAt !== null;
+  }
+
+  public snapshotState(): BudgetWatchdogState {
+    return Object.freeze({
+      tokens: this.tokens,
+      spendUsd: this.spendUsd,
+      steps: this.steps,
+      startedAt: this.startedAt,
+    });
+  }
+
+  public restoreState(state: BudgetWatchdogState): void {
+    if (state === null || typeof state !== 'object') {
+      throw new FreeFallError('INVALID_CONTRACT', 'Budget watchdog state must be an object', 400);
+    }
+    const { tokens, spendUsd, steps, startedAt } = state;
+    if (typeof tokens !== 'number' || !Number.isInteger(tokens) || tokens < 0) {
+      throw new FreeFallError('INVALID_CONTRACT', 'Budget watchdog tokens state is invalid', 400);
+    }
+    if (typeof spendUsd !== 'number' || !Number.isFinite(spendUsd) || spendUsd < 0) {
+      throw new FreeFallError('INVALID_CONTRACT', 'Budget watchdog spendUsd state is invalid', 400);
+    }
+    if (typeof steps !== 'number' || !Number.isInteger(steps) || steps < 0) {
+      throw new FreeFallError('INVALID_CONTRACT', 'Budget watchdog steps state is invalid', 400);
+    }
+    if (startedAt !== null && (typeof startedAt !== 'number' || !Number.isFinite(startedAt))) {
+      throw new FreeFallError('INVALID_CONTRACT', 'Budget watchdog startedAt state is invalid', 400);
+    }
+    this.tokens = tokens;
+    this.spendUsd = spendUsd;
+    this.steps = steps;
+    this.startedAt = startedAt;
   }
 
   public elapsedMs(nowMs?: number): number {
@@ -239,9 +278,25 @@ export class RunStateMachine {
   private current: RunStatus;
   private readonly trail: RunStatus[];
 
-  constructor(initial: RunStatus = 'created') {
+  constructor(initial: RunStatus = 'created', history?: readonly RunStatus[]) {
     if (!(RUN_STATUSES as readonly string[]).includes(initial)) {
       throw new FreeFallError('INVALID_TRANSITION', `Unknown initial state "${String(initial)}"`, 409);
+    }
+    if (history !== undefined) {
+      if (!Array.isArray(history) || history.length === 0) {
+        throw new FreeFallError('INVALID_TRANSITION', 'Run state history must be non-empty', 409);
+      }
+      for (const status of history) {
+        if (!(RUN_STATUSES as readonly string[]).includes(status)) {
+          throw new FreeFallError('INVALID_TRANSITION', `Unknown state "${String(status)}" in history`, 409);
+        }
+      }
+      if (history[history.length - 1] !== initial) {
+        throw new FreeFallError('INVALID_TRANSITION', 'Run state history does not end in the current state', 409);
+      }
+      this.current = initial;
+      this.trail = [...history];
+      return;
     }
     this.current = initial;
     this.trail = [initial];
@@ -279,6 +334,16 @@ export interface TicketRevoker {
   revokeAllForRun(runId: string): number;
 }
 
+export interface FreeFallRunCoreSnapshot {
+  readonly events: readonly BlackBoxRecord[];
+  readonly state: RunStatus;
+  readonly stateHistory: readonly RunStatus[];
+  readonly watchdog: BudgetWatchdogState;
+  readonly killInfo: KillInfo | null;
+  readonly warned80: boolean;
+  readonly warned95: boolean;
+}
+
 export interface FreeFallRunCoreOptions {
   readonly runId: string;
   readonly tenantId: string;
@@ -286,6 +351,8 @@ export interface FreeFallRunCoreOptions {
   readonly caps: FreeFallBudgetCaps;
   readonly now?: () => number;
   readonly ticketRevoker?: TicketRevoker;
+  /** Restore a persisted run instead of creating a fresh one. */
+  readonly restore?: FreeFallRunCoreSnapshot;
 }
 
 export interface KillInfo {
@@ -332,7 +399,7 @@ export class FreeFallRunCore {
   public readonly log: BlackBoxLog;
 
   private readonly now: () => number;
-  private readonly machine = new RunStateMachine('created');
+  private readonly machine: RunStateMachine;
   private readonly ticketRevoker?: TicketRevoker;
   private warned80 = false;
   private warned95 = false;
@@ -354,14 +421,53 @@ export class FreeFallRunCore {
       this.ticketRevoker = options.ticketRevoker;
     }
     this.watchdog = new BudgetWatchdog(caps, { now: this.now });
-    this.log = new BlackBoxLog(this.runId, { now: this.now });
-    this.log.append('run.created', {
-      runId: this.runId,
-      tenantId: this.tenantId,
-      ownerId: this.ownerId,
-      caps: { ...caps },
-      status: 'created',
-    });
+    if (options.restore !== undefined) {
+      const snapshot = options.restore;
+      if (snapshot === null || typeof snapshot !== 'object') {
+        throw new FreeFallError('INVALID_CONTRACT', 'Run core restore snapshot must be an object', 400);
+      }
+      this.log = new BlackBoxLog(this.runId, {
+        now: this.now,
+        records: Array.isArray(snapshot.events) ? snapshot.events : [],
+      });
+      if (this.log.length === 0) {
+        throw new FreeFallError('INVALID_CONTRACT', 'Run core restore snapshot has no events', 400);
+      }
+      this.machine = new RunStateMachine(snapshot.state, snapshot.stateHistory);
+      this.watchdog.restoreState(snapshot.watchdog);
+      this.warned80 = snapshot.warned80 === true;
+      this.warned95 = snapshot.warned95 === true;
+      if (snapshot.killInfo !== undefined && snapshot.killInfo !== null) {
+        const info = snapshot.killInfo;
+        if (info === null || typeof info !== 'object' || !assertNonEmpty(info.reason, 'killInfo.reason')) {
+          throw new FreeFallError('INVALID_CONTRACT', 'Run core restore killInfo is invalid', 400);
+        }
+        this.killState = Object.freeze({ ...info });
+      }
+    } else {
+      this.machine = new RunStateMachine('created');
+      this.log = new BlackBoxLog(this.runId, { now: this.now });
+      this.log.append('run.created', {
+        runId: this.runId,
+        tenantId: this.tenantId,
+        ownerId: this.ownerId,
+        caps: { ...caps },
+        status: 'created',
+      });
+    }
+  }
+
+  /** Serializable snapshot used by the durable store (events + state + budget). */
+  public snapshot(): FreeFallRunCoreSnapshot {
+    return {
+      events: this.log.records(),
+      state: this.machine.state,
+      stateHistory: this.machine.history,
+      watchdog: this.watchdog.snapshotState(),
+      killInfo: this.killState,
+      warned80: this.warned80,
+      warned95: this.warned95,
+    };
   }
 
   public get state(): RunStatus {

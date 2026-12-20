@@ -1105,12 +1105,32 @@ export class QuantyMcpOrchestrator {
     }
 
     const completionsUrl = `${baseRouterUrl}/v1/chat/completions`;
+    const routerVirtualKey = process.env.QUANT_ROUTER_VIRTUAL_KEY?.trim();
+    const routerApiKey = process.env.QUANT_ROUTER_API_KEY?.trim();
     const requestHeaders: Record<string, string> = {
       'content-type': 'application/json',
       accept: 'application/json',
       'x-quant-owner-id': ownerId,
       ...(input.requestId ? { 'x-request-id': input.requestId } : {}),
+      ...(routerVirtualKey && routerVirtualKey.length > 0 ? { 'x-bf-vk': routerVirtualKey } : {}),
+      ...(routerApiKey && routerApiKey.length > 0 ? { authorization: `Bearer ${routerApiKey}` } : {}),
     };
+    const actorSecret = process.env.QUANT_ACTOR_HMAC_SECRET?.trim();
+    if (actorSecret && actorSecret.length > 0) {
+      const sub = ownerId.replace(/[^A-Za-z0-9._:@-]/g, '_').slice(0, 128);
+      if (sub.length > 0) {
+        const ts = String(Math.floor(this.now().getTime() / 1000));
+        const sig = createHmac('sha256', actorSecret).update(`${sub}|${ts}`, 'utf8').digest('hex');
+        // Direct headers for a direct worker/QuantRouter hop; x-bf-eh-* for Bifrost
+        // (Bifrost strips the x-bf-eh- prefix and forwards to the provider).
+        requestHeaders['x-quant-actor-sub'] = sub;
+        requestHeaders['x-quant-actor-ts'] = ts;
+        requestHeaders['x-quant-actor-sig'] = sig;
+        requestHeaders['x-bf-eh-x-quant-actor-sub'] = sub;
+        requestHeaders['x-bf-eh-x-quant-actor-ts'] = ts;
+        requestHeaders['x-bf-eh-x-quant-actor-sig'] = sig;
+      }
+    }
 
     const requestBody: Record<string, unknown> = {
       model,
