@@ -101,6 +101,7 @@ function limits(env) {
     voice: lim(env, 'USER_VOICE_DAY', 60),
     uploads: lim(env, 'USER_UPLOADS_DAY', 100),
     userNeurons: lim(env, 'USER_NEURONS_DAY', 30000),
+    serviceGatewayNeurons: lim(env, 'SERVICE_GATEWAY_NEURONS_DAY', 1200000),
     globalNeurons: lim(env, 'GLOBAL_NEURONS_DAY', 150000),
     globalImages: lim(env, 'GLOBAL_IMAGES_DAY', 600),
     maxChars: lim(env, 'MAX_MESSAGE_CHARS', 32000),
@@ -1560,12 +1561,13 @@ const V1_TOOL_NAME_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 const V1_TOOL_ROUTE = ['code', 'pro', 'vision'];
 
 class V1Error extends Error {
-  constructor(status, code, message, param = null, headers = {}) {
+  constructor(status, code, message, param = null, headers = {}, metadata = null) {
     super(message);
     this.status = status;
     this.code = code;
     this.param = param;
     this.headers = headers;
+    this.metadata = metadata;
   }
 }
 const v1Type = (status) => (status === 429 ? 'rate_limit_error' : status >= 500 ? 'server_error' : 'invalid_request_error');

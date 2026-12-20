@@ -49,12 +49,24 @@ export interface CompareMatrixRow {
   readonly byDocument: Readonly<Record<string, PageParagraphCitation | null>>;
 }
 
+export interface NotebookSummary {
+  readonly notebookId: string;
+  readonly scope: NotebookScope;
+  readonly freshnessTtlMs: number;
+  readonly documentCount: number;
+  readonly cachedEntries: number;
+}
+
 interface StoredNotebook {
   readonly notebookId: string;
   readonly scope: NotebookScope;
   readonly freshnessTtlMs: number;
   readonly docs: Map<string, NotebookSourceDoc>;
   readonly derivedCache: Map<string, unknown>;
+}
+
+function publicScope(scope: NotebookScope): NotebookScope {
+  return Object.freeze({ ...scope });
 }
 
 /**
@@ -196,5 +208,43 @@ export class KnowledgeNotebookService {
   cachedEntryCount(notebookId: string, caller: NotebookCaller): number {
     const nb = this.assertAccess(notebookId, caller);
     return nb.derivedCache.size;
+  }
+
+  private canAccess(nb: StoredNotebook, caller: NotebookCaller): boolean {
+    if (nb.scope.tenantId !== caller.tenantId) return false;
+    if (nb.scope.workspaceId !== caller.workspaceId) return false;
+    if (nb.scope.visibility === 'personal') return nb.scope.userId === caller.userId;
+    return Boolean(caller.orgId) && nb.scope.orgId === caller.orgId;
+  }
+
+  private summaryOf(nb: StoredNotebook): NotebookSummary {
+    return Object.freeze({
+      notebookId: nb.notebookId,
+      scope: publicScope(nb.scope),
+      freshnessTtlMs: nb.freshnessTtlMs,
+      documentCount: nb.docs.size,
+      cachedEntries: nb.derivedCache.size,
+    });
+  }
+
+  /** Lists notebooks the caller is allowed to access (tenant + workspace + visibility). */
+  listNotebooks(caller: NotebookCaller): readonly NotebookSummary[] {
+    const out: NotebookSummary[] = [];
+    for (const nb of this.notebooks.values()) {
+      if (this.canAccess(nb, caller)) out.push(this.summaryOf(nb));
+    }
+    return Object.freeze(out);
+  }
+
+  /** Returns one notebook summary if the caller is allowed to access it. */
+  getNotebook(notebookId: string, caller: NotebookCaller): NotebookSummary {
+    const nb = this.assertAccess(notebookId, caller);
+    return this.summaryOf(nb);
+  }
+
+  /** Lists source documents in a notebook, newest metadata as stored. */
+  listDocuments(notebookId: string, caller: NotebookCaller): readonly NotebookSourceDoc[] {
+    const nb = this.assertAccess(notebookId, caller);
+    return Object.freeze([...nb.docs.values()]);
   }
 }

@@ -81,3 +81,4 @@ export * from './council/model-council.js';
 export * from './knowledge/notebook-service.js';
 export * from './operator/operator-adapters.js';
 export * from './muse/index.js';
+export * from './freefall/index.js';

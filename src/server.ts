@@ -9,9 +9,22 @@
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createQuantAiError, QuantAiError } from './errors.js';
+import {
+  CouncilError,
+  runModelCouncil,
+  type CouncilMemberResponse,
+  type CouncilMemberSpec,
+} from './council/model-council.js';
+import {
+  createFreeFallHttpRoutes,
+  isFreeFallPath,
+} from './freefall/http-routes.js';
+import { FreeFallError } from './freefall/contracts.js';
+import { authenticateQuantSession } from './session-auth.js';
 import {
   HermesMemoryAndSkills,
   type HermesMemoryAndSkillsOptions,
@@ -146,6 +159,17 @@ export const QUANT_AI_MCP_TOOLS: readonly McpToolDescriptor[] = Object.freeze([
   },
 ]);
 
+export interface CouncilInvokeContext {
+  readonly tenantId: string;
+  readonly ownerId: string;
+}
+
+export type CouncilInvoke = (
+  member: CouncilMemberSpec,
+  question: string,
+  context: CouncilInvokeContext,
+) => Promise<CouncilMemberResponse>;
+
 export interface QuantAiServerOptions {
   readonly brain?: HermesMemoryAndSkills;
   readonly daemon?: OpenClawDaemon;
@@ -157,6 +181,10 @@ export interface QuantAiServerOptions {
   readonly signingSecret?: string | Buffer;
   readonly brainOptions?: HermesMemoryAndSkillsOptions;
   readonly daemonOptions?: OpenClawDaemonOptions;
+  /** Injectable model invocation for POST /v1/council/deliberate (tests / BYO routers). */
+  readonly councilInvoke?: CouncilInvoke;
+  /** Injectable Free Fall ticket signing secret (defaults to env / per-process key). */
+  readonly freefallTicketSecret?: string | Buffer;
 }
 
 export interface QuantAiMuseServices {
@@ -269,6 +297,71 @@ function resolveOwnerId(
   return ownerId;
 }
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function firstNonEmptyString(...values: readonly (string | undefined | null)[]): string | undefined {
+  for (const value of values) {
+    if (typeof value === 'string' && value.trim().length > 0) return value.trim();
+  }
+  return undefined;
+}
+
+function headerString(req: IncomingMessage, name: string): string | undefined {
+  const raw = req.headers[name];
+  if (Array.isArray(raw)) {
+    const first = raw[0];
+    return typeof first === 'string' && first.trim().length > 0 ? first.trim() : undefined;
+  }
+  return typeof raw === 'string' && raw.trim().length > 0 ? raw.trim() : undefined;
+}
+
+/**
+ * Builds the NotebookCaller from the verified session (tenantId/userId) plus
+ * non-identity workspace/org selectors from body/query/headers. An asserted
+ * caller.tenantId / caller.userId that disagrees with the token is rejected.
+ */
+function buildNotebookCaller(
+  claims: { readonly tenantId: string; readonly ownerId: string },
+  req: IncomingMessage,
+  url: URL,
+  source: Record<string, unknown>,
+): NotebookCaller {
+  const assertedCaller = isPlainRecord(source.caller) ? source.caller : {};
+  const assertedTenant = typeof assertedCaller.tenantId === 'string' && assertedCaller.tenantId.trim().length > 0
+    ? assertedCaller.tenantId.trim()
+    : undefined;
+  const assertedUser = typeof assertedCaller.userId === 'string' && assertedCaller.userId.trim().length > 0
+    ? assertedCaller.userId.trim()
+    : undefined;
+  if (assertedTenant !== undefined && assertedTenant !== claims.tenantId) {
+    throw createQuantAiError('Notebook caller tenant does not match the authenticated session', 403, 'FORBIDDEN');
+  }
+  if (assertedUser !== undefined && assertedUser !== claims.ownerId) {
+    throw createQuantAiError('Notebook caller user does not match the authenticated session', 403, 'FORBIDDEN');
+  }
+  const workspaceId =
+    firstNonEmptyString(
+      typeof source.workspaceId === 'string' ? source.workspaceId : undefined,
+      typeof assertedCaller.workspaceId === 'string' ? assertedCaller.workspaceId : undefined,
+      url.searchParams.get('workspaceId'),
+      headerString(req, 'x-quant-workspace-id'),
+    ) ?? 'default';
+  const orgId = firstNonEmptyString(
+    typeof source.orgId === 'string' ? source.orgId : undefined,
+    typeof assertedCaller.orgId === 'string' ? assertedCaller.orgId : undefined,
+    url.searchParams.get('orgId'),
+    headerString(req, 'x-quant-org-id'),
+  );
+  return {
+    tenantId: claims.tenantId,
+    userId: claims.ownerId,
+    workspaceId,
+    ...(orgId !== undefined ? { orgId } : {}),
+  };
+}
+
 export function createQuantAiServer(options: QuantAiServerOptions = {}): QuantAiServerInstance {
   const now = options.now ?? (() => new Date());
   const brain =
@@ -322,6 +415,61 @@ export function createQuantAiServer(options: QuantAiServerOptions = {}): QuantAi
   };
   const museDeps: MuseRouteDeps = { ...muse, brain };
   const museSseConnections = new Set<ServerResponse>();
+
+  // ---------------------------------------------------------------------------
+  // Free Fall FF-01..03 live HTTP + SSE routes
+  // ---------------------------------------------------------------------------
+  const freefallSseConnections = new Set<ServerResponse>();
+  const freefall = createFreeFallHttpRoutes({
+    now: () => now().getTime(),
+    sseConnections: freefallSseConnections,
+    ...(options.freefallTicketSecret !== undefined ? { ticketSecret: options.freefallTicketSecret } : {}),
+  });
+
+  // ---------------------------------------------------------------------------
+  // Model Council invocation (injectable; defaults to QuantRouter live call)
+  // ---------------------------------------------------------------------------
+  const defaultCouncilInvoke: CouncilInvoke = async (member, question, context) => {
+    const extended = member as CouncilMemberSpec & { readonly model?: string };
+    const requestId = `council_${randomUUID()}`;
+    const result = await orchestrator.reasonWithRouter({
+      ownerId: `${context.tenantId}::${context.ownerId}`,
+      model: extended.model ?? member.modelAlias,
+      messages: [{ role: 'user', content: question }],
+      allowQuantFallback: true,
+      requestId,
+    });
+    const raw = result.content.trim();
+    let verdict: 'yes' | 'no' | 'abstain' = 'abstain';
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (
+        typeof parsed === 'object' &&
+        parsed !== null &&
+        !Array.isArray(parsed) &&
+        typeof (parsed as Record<string, unknown>).verdict === 'string'
+      ) {
+        const v = ((parsed as Record<string, unknown>).verdict as string).trim().toLowerCase();
+        if (v === 'yes' || v === 'no' || v === 'abstain') verdict = v;
+      }
+    } catch {
+      const match = /\b(yes|no|abstain)\b/i.exec(raw);
+      if (match?.[1] !== undefined) {
+        const v = match[1].toLowerCase();
+        if (v === 'yes' || v === 'no' || v === 'abstain') verdict = v;
+      }
+    }
+    const provenanceRef = `quantrouter:${result.model}:${result.routing?.reservationId ?? result.routing?.provider ?? requestId}`;
+    return {
+      modelAlias: member.modelAlias,
+      modelFamily: member.modelFamily,
+      verdict,
+      answer: raw,
+      provenanceRef,
+      costUsd: member.estimatedCostUsd,
+    };
+  };
+  const councilInvoke = options.councilInvoke ?? defaultCouncilInvoke;
 
   const server = createServer(async (req, res) => {
     try {
@@ -847,18 +995,70 @@ export function createQuantAiServer(options: QuantAiServerOptions = {}): QuantAi
       // POST /v1/knowledge/notebooks — Create tenant/workspace-scoped notebook
       // ----------------------------------------------------------------------
       if (method === 'POST' && pathname === '/v1/knowledge/notebooks') {
+        authenticateQuantSession(req, parsedUrl);
         const body = await readJsonBody(req);
-        const notebookId = typeof body.notebookId === 'string' ? body.notebookId : '';
-        const scope = body.scope as NotebookScope;
-        if (!notebookId || !scope) {
-          throw createQuantAiError('notebookId and scope are required', 400, 'INVALID_REQUEST');
+        const claims = authenticateQuantSession(req, parsedUrl, { body });
+        const notebookId = typeof body.notebookId === 'string' ? body.notebookId.trim() : '';
+        if (!notebookId) {
+          throw createQuantAiError('notebookId is required', 400, 'INVALID_REQUEST');
         }
+        if (!isPlainRecord(body.scope)) {
+          throw createQuantAiError('scope is required', 400, 'INVALID_REQUEST');
+        }
+        const rawScope = body.scope;
+        const assertedTenant = typeof rawScope.tenantId === 'string' ? rawScope.tenantId.trim() : undefined;
+        const assertedUser = typeof rawScope.userId === 'string' ? rawScope.userId.trim() : undefined;
+        if (assertedTenant !== undefined && assertedTenant.length > 0 && assertedTenant !== claims.tenantId) {
+          throw createQuantAiError('Notebook scope tenant does not match the authenticated session', 403, 'FORBIDDEN');
+        }
+        if (assertedUser !== undefined && assertedUser.length > 0 && assertedUser !== claims.ownerId) {
+          throw createQuantAiError('Notebook scope user does not match the authenticated session', 403, 'FORBIDDEN');
+        }
+        const workspaceId = typeof rawScope.workspaceId === 'string' ? rawScope.workspaceId.trim() : '';
+        if (!workspaceId) {
+          throw createQuantAiError('scope.workspaceId is required', 400, 'INVALID_REQUEST');
+        }
+        const visibility = rawScope.visibility;
+        if (visibility !== 'personal' && visibility !== 'org') {
+          throw createQuantAiError('scope.visibility must be "personal" or "org"', 400, 'INVALID_REQUEST');
+        }
+        const orgIdRaw = typeof rawScope.orgId === 'string' ? rawScope.orgId.trim() : undefined;
         const created = knowledge.createNotebook({
           notebookId,
-          scope,
+          scope: {
+            tenantId: claims.tenantId,
+            userId: claims.ownerId,
+            workspaceId,
+            visibility,
+            ...(orgIdRaw !== undefined && orgIdRaw.length > 0 ? { orgId: orgIdRaw } : {}),
+          },
           freshnessTtlMs: typeof body.freshnessTtlMs === 'number' ? body.freshnessTtlMs : undefined,
         });
         sendJson(res, 201, { notebookId: created });
+        return;
+      }
+
+      // ----------------------------------------------------------------------
+      // GET /v1/knowledge/notebooks — List accessible notebooks for caller
+      // ----------------------------------------------------------------------
+      if (method === 'GET' && pathname === '/v1/knowledge/notebooks') {
+        const claims = authenticateQuantSession(req, parsedUrl);
+        const caller = buildNotebookCaller(claims, req, parsedUrl, {});
+        const notebooks = knowledge.listNotebooks(caller);
+        sendJson(res, 200, { caller, notebooks, count: notebooks.length });
+        return;
+      }
+
+      // ----------------------------------------------------------------------
+      // GET /v1/knowledge/notebooks/:id — Get one notebook summary
+      // ----------------------------------------------------------------------
+      const nbGetMatch = /^\/v1\/knowledge\/notebooks\/([^/]+)$/.exec(pathname);
+      if (method === 'GET' && nbGetMatch && nbGetMatch[1]) {
+        const notebookId = decodeURIComponent(nbGetMatch[1]);
+        const claims = authenticateQuantSession(req, parsedUrl);
+        const caller = buildNotebookCaller(claims, req, parsedUrl, {});
+        const notebook = knowledge.getNotebook(notebookId, caller);
+        sendJson(res, 200, { notebook });
         return;
       }
 
@@ -866,8 +1066,14 @@ export function createQuantAiServer(options: QuantAiServerOptions = {}): QuantAi
       const nbDocMatch = /^\/v1\/knowledge\/notebooks\/([^/]+)\/documents$/.exec(pathname);
       if (method === 'POST' && nbDocMatch && nbDocMatch[1]) {
         const notebookId = decodeURIComponent(nbDocMatch[1]);
+        authenticateQuantSession(req, parsedUrl);
         const body = await readJsonBody(req);
-        knowledge.ingestDocument(notebookId, body.caller as NotebookCaller, body.doc as NotebookSourceDoc);
+        const claims = authenticateQuantSession(req, parsedUrl, { body });
+        const caller = buildNotebookCaller(claims, req, parsedUrl, body);
+        if (!isPlainRecord(body.doc)) {
+          throw createQuantAiError('doc is required', 400, 'INVALID_REQUEST');
+        }
+        knowledge.ingestDocument(notebookId, caller, body.doc as unknown as NotebookSourceDoc);
         sendJson(res, 201, { ok: true, notebookId });
         return;
       }
@@ -876,10 +1082,77 @@ export function createQuantAiServer(options: QuantAiServerOptions = {}): QuantAi
       const nbQueryMatch = /^\/v1\/knowledge\/notebooks\/([^/]+)\/query$/.exec(pathname);
       if (method === 'POST' && nbQueryMatch && nbQueryMatch[1]) {
         const notebookId = decodeURIComponent(nbQueryMatch[1]);
+        authenticateQuantSession(req, parsedUrl);
         const body = await readJsonBody(req);
+        const claims = authenticateQuantSession(req, parsedUrl, { body });
+        const caller = buildNotebookCaller(claims, req, parsedUrl, body);
         const term = typeof body.term === 'string' ? body.term : '';
-        const answer = knowledge.query(notebookId, body.caller as NotebookCaller, term);
+        const answer = knowledge.query(notebookId, caller, term);
         sendJson(res, 200, answer);
+        return;
+      }
+
+      // ----------------------------------------------------------------------
+      // POST /v1/council/deliberate — Model Council (>=2 families, contradictions, budget cap)
+      // ----------------------------------------------------------------------
+      if (method === 'POST' && pathname === '/v1/council/deliberate') {
+        authenticateQuantSession(req, parsedUrl);
+        const body = await readJsonBody(req);
+        const claims = authenticateQuantSession(req, parsedUrl, { body });
+        const question = typeof body.question === 'string' ? body.question.trim() : '';
+        if (question.length === 0) {
+          throw createQuantAiError('question is required', 400, 'INVALID_REQUEST');
+        }
+        const budgetUsdRaw = body.budgetUsd ?? body.budget;
+        if (typeof budgetUsdRaw !== 'number' || !Number.isFinite(budgetUsdRaw) || budgetUsdRaw <= 0) {
+          throw new CouncilError('INVALID_BUDGET', 'budgetUsd must be a positive finite number');
+        }
+        if (!Array.isArray(body.members) || body.members.length < 2 || body.members.length > 12) {
+          throw new CouncilError(
+            'INSUFFICIENT_MODEL_FAMILIES',
+            'Model Council requires between 2 and 12 members across at least 2 distinct model families',
+          );
+        }
+        const members: Array<CouncilMemberSpec & { readonly model?: string }> = [];
+        for (const [index, rawMember] of body.members.entries()) {
+          if (!isPlainRecord(rawMember)) {
+            throw createQuantAiError(`members[${index}] must be an object`, 400, 'INVALID_REQUEST');
+          }
+          const modelAlias = typeof rawMember.modelAlias === 'string' ? rawMember.modelAlias.trim() : '';
+          const modelFamily = typeof rawMember.modelFamily === 'string' ? rawMember.modelFamily.trim() : '';
+          const estimatedCostUsd = rawMember.estimatedCostUsd;
+          if (!modelAlias || !modelFamily) {
+            throw createQuantAiError(`members[${index}] requires modelAlias and modelFamily`, 400, 'INVALID_REQUEST');
+          }
+          if (typeof estimatedCostUsd !== 'number' || !Number.isFinite(estimatedCostUsd) || estimatedCostUsd < 0) {
+            throw createQuantAiError(`members[${index}].estimatedCostUsd must be a non-negative finite number`, 400, 'INVALID_REQUEST');
+          }
+          const model = typeof rawMember.model === 'string' && rawMember.model.trim().length > 0
+            ? rawMember.model.trim()
+            : undefined;
+          members.push({
+            modelAlias,
+            modelFamily,
+            estimatedCostUsd,
+            ...(model !== undefined ? { model } : {}),
+          });
+        }
+        const result = await runModelCouncil({
+          question,
+          members,
+          budgetUsd: budgetUsdRaw,
+          invoke: (member, q) =>
+            councilInvoke(member, q, { tenantId: claims.tenantId, ownerId: claims.ownerId }),
+        });
+        sendJson(res, 200, result);
+        return;
+      }
+
+      // ----------------------------------------------------------------------
+      // /v1/freefall/* — Free Fall FF-01..03 live HTTP + SSE routes
+      // ----------------------------------------------------------------------
+      if (isFreeFallPath(pathname)) {
+        await freefall.handle(req, res, { method, pathname, url: parsedUrl });
         return;
       }
 
@@ -938,6 +1211,20 @@ export function createQuantAiServer(options: QuantAiServerOptions = {}): QuantAi
         });
         return;
       }
+      if (err instanceof CouncilError) {
+        sendJson(res, 400, { error: { code: err.code, message: err.message } });
+        return;
+      }
+      if (err instanceof FreeFallError) {
+        sendJson(res, err.statusCode, {
+          error: {
+            code: err.code,
+            message: err.message,
+            ...(err.details !== undefined ? { details: err.details } : {}),
+          },
+        });
+        return;
+      }
       if (err instanceof RuntimeContractError || err instanceof KnowledgeError || err instanceof OperatorError) {
         const status = err.code.includes('NOT_FOUND') ? 404 : err.code.includes('INVALID') ? 400 : 403;
         sendJson(res, status, { error: { code: err.code, message: err.message } });
@@ -975,6 +1262,7 @@ export function createQuantAiServer(options: QuantAiServerOptions = {}): QuantAi
     },
     close() {
       daemon.stopLoop();
+      freefall.close();
       for (const sse of museSseConnections) {
         try {
           sse.end();
@@ -983,6 +1271,14 @@ export function createQuantAiServer(options: QuantAiServerOptions = {}): QuantAi
         }
       }
       museSseConnections.clear();
+      for (const sse of freefallSseConnections) {
+        try {
+          sse.end();
+        } catch {
+          // Already closed by the client.
+        }
+      }
+      freefallSseConnections.clear();
       return new Promise((resolve, reject) => {
         if (!server.listening) {
           resolve();
