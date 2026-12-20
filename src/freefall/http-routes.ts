@@ -46,7 +46,6 @@ import { FreeFallRunCore, isTerminalRunStatus } from './budget.js';
 import {
   FreeFallApprovalTicketService,
   PolicyGate,
-  type ApprovalTicket,
   type GateDecision,
   type PolicyTarget,
   type PolicyTargetKind,

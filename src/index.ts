@@ -82,3 +82,5 @@ export * from './knowledge/notebook-service.js';
 export * from './operator/operator-adapters.js';
 export * from './muse/index.js';
 export * from './freefall/index.js';
+export * from './freefall/http-routes.js';
+export * from './session-auth.js';

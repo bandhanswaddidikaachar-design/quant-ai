@@ -58,9 +58,11 @@ describe('Wave 5D — QuantAI Live HTTP Server Integration (safety, compaction, 
 
   it('serves tenant-scoped Knowledge Notebook create/ingest/query and enforces Operator domain allowlist', async () => {
     const caller = { tenantId: 't-http', userId: 'u-1', workspaceId: 'ws-main' };
+    const notebookSession = app.muse.issueMuseSessionToken(caller.tenantId, caller.userId);
+    const authHeaders = { authorization: `Bearer ${notebookSession.token}`, 'content-type': 'application/json' };
     const createNb = await fetch(`${baseUrl}/v1/knowledge/notebooks`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: authHeaders,
       body: JSON.stringify({
         notebookId: 'nb-live-1',
         scope: { ...caller, visibility: 'personal' },
@@ -70,7 +72,7 @@ describe('Wave 5D — QuantAI Live HTTP Server Integration (safety, compaction, 
 
     const ingest = await fetch(`${baseUrl}/v1/knowledge/notebooks/nb-live-1/documents`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: authHeaders,
       body: JSON.stringify({
         caller,
         doc: {
@@ -85,7 +87,7 @@ describe('Wave 5D — QuantAI Live HTTP Server Integration (safety, compaction, 
 
     const query = await fetch(`${baseUrl}/v1/knowledge/notebooks/nb-live-1/query`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: authHeaders,
       body: JSON.stringify({ caller, term: 'quantrinity' }),
     });
     expect(query.status).toBe(200);

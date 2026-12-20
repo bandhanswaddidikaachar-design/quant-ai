@@ -45,7 +45,7 @@ import {
 import { renderQuantAiHtml } from './quant-ai-ui.js';
 import { resolveSafePath } from './tools/safety/index.js';
 import { compactSession, RuntimeContractError, type SessionMessage } from './runtime/contracts.js';
-import { KnowledgeError, KnowledgeNotebookService, type NotebookCaller, type NotebookScope, type NotebookSourceDoc } from './knowledge/notebook-service.js';
+import { KnowledgeError, KnowledgeNotebookService, type NotebookCaller, type NotebookSourceDoc } from './knowledge/notebook-service.js';
 import { OperatorError, QuantOperatorController, type OperatorActionInput, type OperatorSurface } from './operator/operator-adapters.js';
 import { QuantiDeviceRelay } from './muse/device-relay.js';
 import { QuantiVoiceHub } from './muse/voice-session.js';
@@ -1062,6 +1062,17 @@ export function createQuantAiServer(options: QuantAiServerOptions = {}): QuantAi
         return;
       }
 
+      // GET /v1/knowledge/notebooks/:id/documents
+      const nbDocsListMatch = /^\/v1\/knowledge\/notebooks\/([^/]+)\/documents$/.exec(pathname);
+      if (method === 'GET' && nbDocsListMatch && nbDocsListMatch[1]) {
+        const notebookId = decodeURIComponent(nbDocsListMatch[1]);
+        const claims = authenticateQuantSession(req, parsedUrl);
+        const caller = buildNotebookCaller(claims, req, parsedUrl, {});
+        const documents = knowledge.listDocuments(notebookId, caller);
+        sendJson(res, 200, { notebookId, documents, count: documents.length });
+        return;
+      }
+
       // POST /v1/knowledge/notebooks/:id/documents
       const nbDocMatch = /^\/v1\/knowledge\/notebooks\/([^/]+)\/documents$/.exec(pathname);
       if (method === 'POST' && nbDocMatch && nbDocMatch[1]) {
@@ -1225,7 +1236,19 @@ export function createQuantAiServer(options: QuantAiServerOptions = {}): QuantAi
         });
         return;
       }
-      if (err instanceof RuntimeContractError || err instanceof KnowledgeError || err instanceof OperatorError) {
+      if (err instanceof KnowledgeError) {
+        const status =
+          err.code === 'NOTEBOOK_NOT_FOUND'
+            ? 404
+            : err.code === 'NOTEBOOK_EXISTS'
+              ? 409
+              : err.code === 'INVALID_SCOPE'
+                ? 400
+                : 403;
+        sendJson(res, status, { error: { code: err.code, message: err.message } });
+        return;
+      }
+      if (err instanceof RuntimeContractError || err instanceof OperatorError) {
         const status = err.code.includes('NOT_FOUND') ? 404 : err.code.includes('INVALID') ? 400 : 403;
         sendJson(res, status, { error: { code: err.code, message: err.message } });
         return;

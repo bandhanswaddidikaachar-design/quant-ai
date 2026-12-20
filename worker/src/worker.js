@@ -102,7 +102,7 @@ function limits(env) {
     uploads: lim(env, 'USER_UPLOADS_DAY', 100),
     userNeurons: lim(env, 'USER_NEURONS_DAY', 30000),
     serviceGatewayNeurons: lim(env, 'SERVICE_GATEWAY_NEURONS_DAY', 1200000),
-    globalNeurons: lim(env, 'GLOBAL_NEURONS_DAY', 150000),
+    globalNeurons: lim(env, 'GLOBAL_NEURONS_DAY', 1500000),
     globalImages: lim(env, 'GLOBAL_IMAGES_DAY', 600),
     maxChars: lim(env, 'MAX_MESSAGE_CHARS', 32000),
     maxUpload: lim(env, 'MAX_UPLOAD_BYTES', 10 * 1024 * 1024),
@@ -1588,7 +1588,70 @@ function v1Cors(req) {
 }
 
 function v1Fail(base, e) {
-  return json({ error: { message: e.message, type: v1Type(e.status), param: e.param ?? null, code: e.code ?? null } }, e.status, { ...base, ...(e.headers || {}) });
+  const meta = e.metadata && typeof e.metadata === 'object' ? e.metadata : null;
+  const error = {
+    message: e.message,
+    type: v1Type(e.status),
+    param: e.param ?? null,
+    code: e.code ?? null,
+    ...(meta ? { metadata: meta } : {}),
+  };
+  const body = meta && meta.fallback_eligible === true
+    ? { error, fallback_eligible: true }
+    : { error };
+  const extra = meta && meta.fallback_eligible === true ? { 'x-quant-fallback-eligible': 'true' } : {};
+  return json(body, e.status, { ...base, ...(e.headers || {}), ...extra });
+}
+
+// Env helper for optional secrets/identifiers (trimmed non-empty string only).
+function envStr(env, name) {
+  const v = env && typeof env[name] === 'string' ? env[name].trim() : '';
+  return v.length ? v : '';
+}
+// Constant-time comparison for service keys and HMAC hex signatures.
+function timeSafeEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const ab = enc.encode(a);
+  const bb = enc.encode(b);
+  if (ab.length !== bb.length) return false;
+  let diff = 0;
+  for (let i = 0; i < ab.length; i++) diff |= ab[i] ^ bb[i];
+  return diff === 0;
+}
+async function hmacSha256Hex(secret, message) {
+  const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const sig = new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(message)));
+  let out = '';
+  for (let i = 0; i < sig.length; i++) out += sig[i].toString(16).padStart(2, '0');
+  return out;
+}
+const V1_GATEWAY_ID = (env) => envStr(env, 'QUANT_GATEWAY_USER_ID') || 'quanty-app-key';
+const V1_FALLBACK_META = Object.freeze({ fallback_eligible: true });
+
+// Signed per-user actor attribution for the shared Bifrost gateway key.
+// Trusted only when the request authenticated with the gateway service key (or
+// the DB-backed shared gateway user) AND the actor headers carry a valid
+// HMAC-SHA256 signature made with QUANT_ACTOR_HMAC_SECRET / BIFROST_ACTOR_SECRET.
+// Signature: hex(HMAC-SHA256(secret, `${sub}|${ts}`)) with X-Quant-Actor-Ts
+// being Unix epoch seconds (10 digits) or milliseconds (13 digits) within
+// +/- 300 seconds. Missing secret or any invalid/unsigned header => null
+// (headers are ignored and traffic stays bucketed under the gateway user).
+async function v1ActorAttribution(req, env, user) {
+  const secret = envStr(env, 'QUANT_ACTOR_HMAC_SECRET') || envStr(env, 'BIFROST_ACTOR_SECRET');
+  if (!secret) return null;
+  const gateway = user && (user.service === true || user.id === V1_GATEWAY_ID(env));
+  if (!gateway) return null;
+  const sub = (req.headers.get('x-quant-actor-sub') || '').trim();
+  const tsRaw = (req.headers.get('x-quant-actor-ts') || '').trim();
+  const sig = (req.headers.get('x-quant-actor-sig') || '').trim().toLowerCase();
+  if (!/^[A-Za-z0-9._:@-]{1,128}$/.test(sub)) return null;
+  if (!/^\d{10,13}$/.test(tsRaw)) return null;
+  const tsMs = tsRaw.length <= 10 ? Number(tsRaw) * 1000 : Number(tsRaw);
+  if (!Number.isFinite(tsMs) || Math.abs(now() - tsMs) > 300000) return null;
+  if (!/^[0-9a-f]{64}$/.test(sig)) return null;
+  const expected = await hmacSha256Hex(secret, sub + '|' + tsRaw);
+  if (!timeSafeEqual(expected, sig)) return null;
+  return sub;
 }
 
 async function handleV1(req, env, ctx, url) {
@@ -1605,15 +1668,29 @@ async function handleV1(req, env, ctx, url) {
 }
 
 async function v1Auth(req, env) {
-  const h = (req.headers.get('authorization') || '').slice(0, 200).trim();
+  const h = (req.headers.get('authorization') || '').slice(0, 512).trim();
   const m = /^Bearer\s+(\S+)$/i.exec(h);
-  if (!m || !API_KEY_RE.test(m[1])) {
+  if (!m) {
+    throw new V1Error(401, 'invalid_api_key', 'Missing or invalid API key. Send it as "Authorization: Bearer qk_live_...". Create keys in Quanty settings.');
+  }
+  const presented = m[1];
+  // Server-trusted service key for the Bifrost gateway (env configured only).
+  const serviceKey = envStr(env, 'QUANT_GATEWAY_SERVICE_KEY') || envStr(env, 'BIFROST_SERVICE_KEY');
+  if (serviceKey && timeSafeEqual(serviceKey, presented)) {
+    const id = V1_GATEWAY_ID(env);
+    return {
+      key_id: 'service:gateway', last_used_at: null,
+      id, handle: id, email: null, display_name: 'Quanty Gateway', settings: '{}',
+      service: true,
+    };
+  }
+  if (!API_KEY_RE.test(presented)) {
     throw new V1Error(401, 'invalid_api_key', 'Missing or invalid API key. Send it as "Authorization: Bearer qk_live_...". Create keys in Quanty settings.');
   }
   const row = await env.DB.prepare(`SELECT k.id AS key_id, k.last_used_at, u.id, u.handle, u.email, u.display_name, u.settings
-      FROM api_keys k JOIN users u ON u.id = k.user_id WHERE k.key_hash = ?1 AND k.revoked_at IS NULL`).bind(await sha256hex(m[1])).first();
+      FROM api_keys k JOIN users u ON u.id = k.user_id WHERE k.key_hash = ?1 AND k.revoked_at IS NULL`).bind(await sha256hex(presented)).first();
   if (!row) throw new V1Error(401, 'invalid_api_key', 'Invalid or revoked API key.');
-  return row;
+  return { ...row, service: false };
 }
 
 function v1ResolveModel(name) {
@@ -1630,14 +1707,22 @@ async function v1Route(req, env, ctx, url, base) {
   const auth = await v1Auth(req, env);
 
   const t = now();
-  if ((await bump(env, `k:${auth.key_id}:${Math.floor(t / 60000)}`, 1, 120)) > V1_RPM) {
-    throw new V1Error(429, 'rate_limit_exceeded', `Rate limit of ${V1_RPM} requests per minute reached for this API key.`, null, { 'retry-after': String(Math.max(1, 60 - Math.floor((t % 60000) / 1000))) });
+  const user = {
+    id: auth.id, handle: auth.handle, email: auth.email,
+    display_name: auth.display_name, settings: auth.settings,
+    service: auth.service === true,
+  };
+  user.actor = await v1ActorAttribution(req, env, user);
+  const gateway = user.service === true || user.id === V1_GATEWAY_ID(env);
+  const rpmKey = user.actor ? `k:actor:${user.actor}:${Math.floor(t / 60000)}` : `k:${auth.key_id}:${Math.floor(t / 60000)}`;
+  const rpmLimit = gateway && !user.actor ? lim(env, 'SERVICE_GATEWAY_RPM', 1200) : V1_RPM;
+  if ((await bump(env, rpmKey, 1, 120)) > rpmLimit) {
+    throw new V1Error(429, 'rate_limit_exceeded', `Rate limit of ${rpmLimit} requests per minute reached.`, null, { 'retry-after': String(Math.max(1, 60 - Math.floor((t % 60000) / 1000))) });
   }
   if (!auth.last_used_at || t - auth.last_used_at > 60000) {
     ctx.waitUntil(env.DB.prepare('UPDATE api_keys SET last_used_at = ?1 WHERE id = ?2').bind(t, auth.key_id).run().catch(() => {}));
   }
   if (Math.random() < 0.01) ctx.waitUntil(env.DB.prepare('DELETE FROM counters WHERE expires_at < ?1').bind(t).run().catch(() => {}));
-  const user = { id: auth.id, handle: auth.handle, email: auth.email, display_name: auth.display_name, settings: auth.settings };
 
   const notAllowed = () => new V1Error(405, 'method_not_allowed', `Method ${method} is not allowed on ${path}.`);
   if (path === '/v1/models') {
@@ -1864,19 +1949,37 @@ function v1Params(body) {
 }
 
 // Same daily limits and counters as web chat, so API and web share one budget.
+// Shared Bifrost gateway traffic:
+//   - verified + signed X-Quant-Actor-* headers bucket under
+//     `u:actor:<sub>:<day>:{neurons,msgs,premium}` with per-actor fairness limits
+//     (USER_NEURONS_DAY = 30000) plus a gateway-wide `svc:<day>:neurons` ceiling
+//     (SERVICE_GATEWAY_NEURONS_DAY, default 1,200,000, env overridable).
+//   - unsigned/invalid actor headers are ignored and bucket under the gateway
+//     user (`u:quanty-app-key:<day>` or QUANT_GATEWAY_USER_ID) whose neuron
+//     ceiling is the service gateway ceiling instead of the 30k user cap.
 async function v1Quota(env, user, model) {
   const L = limits(env);
   const d = today();
-  const uk = `u:${user.id}:${d}`;
-  const c0 = await counts(env, [`${uk}:neurons`, `g:${d}:neurons`]);
+  const gatewayId = V1_GATEWAY_ID(env);
+  const gateway = user.service === true || user.id === gatewayId;
+  const actor = gateway && typeof user.actor === 'string' && user.actor.length > 0 ? user.actor : null;
+  const uk = actor ? `u:actor:${actor}:${d}` : `u:${user.id}:${d}`;
+  const svcKey = `svc:${d}:neurons`;
+  const keys = [`${uk}:neurons`, `g:${d}:neurons`];
+  if (gateway) keys.push(svcKey);
+  const c0 = await counts(env, keys);
   if (c0[`g:${d}:neurons`] >= L.globalNeurons) throw new V1Error(503, 'capacity', 'Quanty has reached its capacity for today. Please try again tomorrow.', null, { 'retry-after': String(secsToUtcMidnight()) });
-  const daily = (msg) => new V1Error(429, 'daily_limit_exceeded', msg, null, { 'retry-after': String(secsToUtcMidnight()) });
-  if (c0[`${uk}:neurons`] >= L.userNeurons) throw daily('You have reached today\'s usage limit. It resets at 00:00 UTC.');
+  const daily = (msg) => new V1Error(429, 'daily_limit_exceeded', msg, null, { 'retry-after': String(secsToUtcMidnight()) }, V1_FALLBACK_META);
+  if (gateway && c0[svcKey] >= L.serviceGatewayNeurons) {
+    throw new V1Error(429, 'service_limit_exceeded', `Quanty service gateway has reached today's ceiling of ${L.serviceGatewayNeurons} neurons. It resets at 00:00 UTC.`, null, { 'retry-after': String(secsToUtcMidnight()) }, V1_FALLBACK_META);
+  }
+  const neuronLimit = gateway && !actor ? L.serviceGatewayNeurons : L.userNeurons;
+  if (c0[`${uk}:neurons`] >= neuronLimit) throw daily('You have reached today\'s usage limit. It resets at 00:00 UTC.');
   if ((await bump(env, `${uk}:msgs`, 1, DAY_TTL)) > L.msgs) throw daily(`You have reached today's limit of ${L.msgs} messages. It resets at 00:00 UTC.`);
   if (model.premium && (await bump(env, `${uk}:premium`, 1, DAY_TTL)) > L.premium) {
-    throw new V1Error(429, 'premium_limit_exceeded', `You have used today's ${L.premium} ${model.name} requests. It resets at 00:00 UTC.`, null, { 'retry-after': String(secsToUtcMidnight()) });
+    throw new V1Error(429, 'premium_limit_exceeded', `You have used today's ${L.premium} ${model.name} requests. It resets at 00:00 UTC.`, null, { 'retry-after': String(secsToUtcMidnight()) }, V1_FALLBACK_META);
   }
-  return { uk, d };
+  return { uk, d, actor, gateway, svcKey: gateway ? svcKey : null };
 }
 
 async function v1Charge(env, q, acc, promptChars) {
@@ -1885,6 +1988,7 @@ async function v1Charge(env, q, acc, promptChars) {
   try {
     await bump(env, `${q.uk}:neurons`, n, DAY_TTL);
     await bump(env, `g:${q.d}:neurons`, n, DAY_TTL);
+    if (q.svcKey) await bump(env, q.svcKey, n, DAY_TTL);
   } catch (e) {
     console.error('v1 charge failed', String(e && e.message || e).slice(0, 200));
   }
@@ -2359,6 +2463,7 @@ async function handle(req, env, ctx) {
   const method = req.method;
 
   if (path === '/health') return json({ ok: true, service: 'quanti-ai', build: __BUILD });
+  if (path === '/healthz' && (method === 'GET' || method === 'HEAD')) return json({ ok: true, service: 'quanty-ai' });
   if (path === '/auth/callback' && method === 'GET') return oidcCallback(req, env, url);
   if (path === '/v1' || path.startsWith('/v1/')) return handleV1(req, env, ctx, url);
   if (path === '/admin/users' && method === 'GET') return adminUsers(req, env, url);

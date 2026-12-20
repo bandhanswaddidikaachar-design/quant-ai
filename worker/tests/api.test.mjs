@@ -542,7 +542,7 @@ test('daily, premium and capacity limits are shared with web chat', async () => 
   assert.equal(res.status, 429);
   assert.equal((await res.json()).error.code, 'daily_limit_exceeded');
 
-  t.setCounter(`g:${today()}:neurons`, 150000);
+  t.setCounter(`g:${today()}:neurons`, 1500000);
   res = await t.v1(key, '/v1/chat/completions', { body: chatBody() });
   assert.equal(res.status, 503);
   const body = await res.json();
